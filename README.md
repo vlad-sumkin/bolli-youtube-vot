@@ -25,7 +25,7 @@
 1. Скачайте свежий `.ipk` со страницы [Релизов](https://github.com/vlad-sumkin/bolli-youtube-vot/releases).
 2. Установите через **Homebrew Channel**, **webOS Dev Manager** или `ares-install`:
    ```bash
-   ares-install org.bolli.youtube_0.1.410_all.ipk
+   ares-install org.bolli.youtube_0.1.402_all.ipk
    ```
 3. **Примечание по приглушению оригинала:**
    - На **рутованных ТВ** (с Homebrew Channel) сервис `org.bolli.youtube.vot` автоматически получает права и за ~50 мс приглушает аппаратный аудиопоток `ADEC` / Starfish, сохраняя чистый звук на оптике и HDMI.

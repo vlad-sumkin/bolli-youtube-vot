@@ -64,12 +64,12 @@ if [[ $MERGE_RC -ne 0 ]]; then
     git diff --name-only --diff-filter=U >&2
     echo "" >&2
     echo "Resolve conflicts keeping VOT hooks (see docs/VOT-UPSTREAM-SYNC.md)," >&2
-    echo "keep YouTube icon + monotonic version in apps/bolli-youtube/appinfo.json," >&2
+    echo "keep YouTube icon + upstream version in apps/bolli-youtube/appinfo.json," >&2
     echo "then run: npm run build && node tools/test-vot.mjs && python3 tools/package-ipk.py" >&2
     exit 2
 fi
 
-TARGET_VER="$(python3 - "$PREV_VER" "$UPSTREAM_VER" "$FORCE_VERSION" <<'PY'
+TARGET_VER="$(python3 - "$UPSTREAM_VER" "$FORCE_VERSION" <<'PY'
 import sys
 
 def parse(v):
@@ -78,16 +78,10 @@ def parse(v):
         raise ValueError(f"Expected X.Y.Z version, got: {v}")
     return tuple(parts)
 
-prev_v, up_v, forced = sys.argv[1], sys.argv[2], sys.argv[3]
-if forced:
-    parse(forced)
-    print(forced)
-else:
-    p = parse(prev_v)
-    next_p = (p[0], p[1], p[2] + 1)
-    u = parse(up_v)
-    win = max(next_p, u)
-    print(f"{win[0]}.{win[1]}.{win[2]}")
+up_v, forced = sys.argv[1], sys.argv[2]
+chosen = forced if forced else up_v
+parse(chosen)
+print(chosen)
 PY
 )"
 
@@ -117,6 +111,6 @@ python3 tools/package-ipk.py
 echo ""
 echo "Sync verified! Next steps:"
 echo "  git status"
-echo "  git commit -m \"chore: sync upstream Bolli YouTube $UPSTREAM_VER (fork $TARGET_VER)\""
-echo "  git tag -a v$TARGET_VER -m \"Bolli YouTube VOT $TARGET_VER (upstream $UPSTREAM_VER)\""
-echo "  git push origin main --tags"
+echo "  git commit -m \"chore: sync upstream Bolli YouTube $TARGET_VER\""
+echo "  git tag -a v$TARGET_VER-vot -m \"Bolli YouTube VOT $TARGET_VER\""
+echo "  git push origin main v$TARGET_VER-vot"
