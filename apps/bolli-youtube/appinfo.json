@@ -1,6 +1,6 @@
 {
     "id": "org.bolli.youtube",
-    "version": "0.1.409",
+    "version": "0.1.410",
     "vendor": "bolli",
     "type": "web",
     "main": "index.html",
