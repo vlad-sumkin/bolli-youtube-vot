@@ -1,0 +1,9 @@
+{
+  "id": "org.bolli.youtube.vot",
+  "description": "Yandex VOT proxy service for Bolli YouTube",
+  "services": [
+    {
+      "name": "org.bolli.youtube.vot"
+    }
+  ]
+}

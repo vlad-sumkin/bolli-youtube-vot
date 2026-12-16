@@ -4,3 +4,5 @@ apps/bolli-youtube/app.js
 apps/bolli-youtube/parse.js
 apps/bolli-youtube/app-start.js
 apps/bolli-youtube/app-rest.js
+output/
+package-lock.json
