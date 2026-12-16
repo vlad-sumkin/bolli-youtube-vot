@@ -92,6 +92,8 @@ import { stillCover } from './still-cover.js';
 import { UpNext } from './up-next.js';
 import { fitIn, Rect } from './video.js';
 import { noticeChip, setNotice, SoundNow, WatchPage } from './watch-page.js';
+import { votOnVideoChange, VotPlayerContext } from '../vot/controller.js';
+import { detectAudioLangFromTracks } from '../vot/upload.js';
 
 /** How long a prepared start (startOf) waits for SponsorBlock's segments, and a start once its streams are in (they
  * are asked at once together, so they are usually in by then) */
@@ -2193,6 +2195,47 @@ export class OwnPlayer {
     details(): WatchInfo | null {
         this.askInfo();
         return this.watch.details;
+    }
+
+    /** Context exposed to the Yandex VOT module. */
+    votContext(): VotPlayerContext {
+        var self = this;
+        var s = this.streams;
+        var want = this.want;
+        var origTrack = s && s.audios && (s.audios.filter(function (a) { return a.original; })[0] || s.audios[0]) || null;
+        var origFmt = origTrack ? audioOf(origTrack) : null;
+        var dur = this.format && this.format.duration || (origFmt ? origFmt.duration : 0) || 0;
+        return {
+            open: this.shown && !!want,
+            peek: !!this.peek,
+            videoId: want ? want.id : '',
+            title: s && s.title || want && want.title || '',
+            audioLang: detectAudioLangFromTracks(s ? s.audios : [], s ? s.captions : [], s ? s.translations : null),
+            audioUrl: s && !s.sabr && origFmt && origFmt.url ? origFmt.url : '',
+            audioSize: origFmt && origFmt.length ? origFmt.length : 0,
+            duration: dur,
+            video: self.video,
+            isPaused: function () { return self.held || self.stopped || !!self.upcoming || self.video.paused; },
+            isBusy: function () {
+                return !!(self.video.seeking || self.video.readyState < 3 ||
+                    (self.engine && self.engine.seekTarget && self.engine.seekTarget() >= 0));
+            },
+            getPosition: function () { return self.position(); },
+            getRate: function () { return rateOf(self.video); },
+            setDuckVolume: function (linear0to1: number, muted: boolean) {
+                if (!self.peek) {
+                    self.video.volume = linear0to1;
+                    if (!self.hideUntil) {
+                        self.video.muted = muted;
+                    }
+                }
+            },
+            restoreVolume: function () {
+                self.setVolume(self.volumeLevel, self.volumeMuted);
+            },
+            pause: function () { self.pause(); },
+            play: function () { self.resume(); }
+        };
     }
 
     /** Subtitles on (the language chosen last, else the app's, else the first) or off (on: else the next language, Off
@@ -5446,6 +5489,7 @@ export class OwnPlayer {
      * so before: leaveFor, leaveSoon), clear data and timers. Returns the video it played (with position and details),
      * or null. */
     private reset(keep?: boolean): Want | null {
+        votOnVideoChange();
         this.hideNotices();
         this.upcoming = null;
         this.liveWait.hide();

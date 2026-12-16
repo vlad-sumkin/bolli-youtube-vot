@@ -43,7 +43,7 @@ import { loaded, squares } from './pictures.js';
 
 /** The package's own name and tile colour (appinfo.json's title and iconColor) */
 export var APP_NAME = 'Bolli YouTube';
-export var APP_COLOR = '#0d0d12';
+export var APP_COLOR = '#ffffff';
 /** The longest name taken */
 export var NAME_MAX = 30;
 

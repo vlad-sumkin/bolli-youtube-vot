@@ -26,7 +26,7 @@ var base = 'by-toast';
 var dark = '';
 
 /** Shows text. iconName: an icon from ui/icons.ts (e.g. 'check'); edge: the left-edge kind, PROBLEM or skipEdge() */
-export function toast(text: string, iconName?: string, edge?: string): void {
+export function toast(text: string, iconName?: string, edge?: string, stay?: boolean): void {
     if (!box) {
         box = h('div', 'by-toast');
         mark = box.appendChild(icon('check', 'by-toast-icon')) as HTMLElement;
@@ -46,7 +46,18 @@ export function toast(text: string, iconName?: string, edge?: string): void {
     void el.offsetWidth;
     el.className = base + dark + ' by-toast--shown';
     clearTimeout(timer);
-    timer = setTimeout(function () { el.className = base + dark; }, text.length > LONG_TEXT ? LONG_MS : SHOWN_MS) as unknown as number;
+    if (!stay) {
+        timer = setTimeout(function () { el.className = base + dark; }, text.length > LONG_TEXT ? LONG_MS : SHOWN_MS) as unknown as number;
+    }
+}
+
+/** Hides any active toast immediately (VOT cleanup on video close). */
+export function hideToast(): void {
+    clearTimeout(timer);
+    timer = 0;
+    if (box) {
+        box.className = base + dark;
+    }
 }
 
 /** Toasts in YouTube's dark look of its own while Who's watching shows in it (main.ts whoLook: its font, filled icons;

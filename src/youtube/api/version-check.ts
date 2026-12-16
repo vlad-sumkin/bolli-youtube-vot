@@ -26,9 +26,8 @@ import { load, save } from '../core/store.js';
 import { utcDate } from '../core/time.js';
 import { prefs } from './prefs.js';
 
-/** The service's address, without a path or a slash at its end (cloud/version-check/README.md); '': the app asks
- * nothing, knows of no newer version and Settings has no setting for it */
-var CHECK_URL = 'https://check.bolli-version.workers.dev';
+/** Disabled in the VOT fork so upstream Bolli updates never overwrite VOT. */
+var CHECK_URL = '';
 /** The address in use: CHECK_URL, or the one a test gave (checkAt) */
 var address = CHECK_URL;
 var KEY = 'youtube.versionCheck';

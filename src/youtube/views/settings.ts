@@ -75,6 +75,7 @@ import { ProblemsPage, problemsHint, problemsTitle } from './problems-page.js';
 import { ShortcutHost, ShortcutsPage } from './shortcuts.js';
 import { SignPreview, signSays } from './sign-preview.js';
 import { SongLook, SongPreview } from './song-preview.js';
+import { votSettingsGroup } from '../vot/settings.js';
 
 /** A setting: name, description, picture ('' for none); its choices, or the steps to link a phone (code: shows a TV
  * code, for a phone on another network), or lines to read (info: asked each time it is drawn); open: Right or OK opens
@@ -1423,7 +1424,7 @@ interface Category {
  * restart: starts the app again; brand: what the Branding settings need). Account & phone and About come after them
  * (SettingsView) */
 function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () => void, keys: () => void, sidebar: () => void, clock: (style: string | null) => void,
-    hide: () => void, margin: (side: string, px: number | null) => void, restart: () => void, brand: Brand): Category[] {
+    hide: () => void, margin: (side: string, px: number | null) => void, restart: () => void, brand: Brand, votRefresh: () => void): Category[] {
     // (Theme first: it sets all the parts below it at once; then the logo, then each part)
     var theme: (Setting | string)[] = [themeSetting(brand), logoSetting(brand)];
     // The registered themes, only when there is more than one (beside the look's Theme)
@@ -1637,6 +1638,7 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
         { title: tr('Filters'), settings: filters(brand.type) },
         { title: tr('Live chat'), settings: [liveChat(chat)] },
         { title: tr('Add-ons'), settings: [
+            votSettingsGroup(votRefresh),
             group('SponsorBlock', [sponsorBlock()]),
             // DeArrow's logo (from github.com/ajayyy/DeArrow, based on Twemoji), bundled with the app
             group('DeArrow', [
@@ -2159,7 +2161,13 @@ export class SettingsView implements View {
                 chosen: function (e) { self.brandChosen(e); }, colours: function (mode) { self.openColours(mode); },
                 saveLook: function () { self.saveLook(); }, icons: function () { self.openIcons(); }, sizes: function () { self.openSizes(); },
                 tiles: function () { self.openTiles(pages); },
-                sign: function (id) { self.previewSign(id); }, song: function (look) { self.previewSong(look); }, type: function (title, taken) { self.typeText(title, taken); } }).forEach(function (c) {
+                sign: function (id) { self.previewSign(id); }, song: function (look) { self.previewSong(look); }, type: function (title, taken) { self.typeText(title, taken); } },
+            function () {
+                if (self.shown) {
+                    self.drawPanel(true);
+                    self.changed();
+                }
+            }).forEach(function (c) {
             self.addCategory(c);
         });
         // (History first: the account's own come and go after it)

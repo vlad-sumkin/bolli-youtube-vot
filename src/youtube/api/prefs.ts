@@ -512,7 +512,7 @@ var SHORTCUTS: Shortcut[] = [];
 ['settings', 'home', 'subscriptions', 'library', 'gaming', 'podcasts', 'music', 'movies', 'sports', 'search'].forEach(function (id, n) {
     SHORTCUTS.push({ key: BUTTON.NUM_0 + n, where: 'everywhere', action: 'section:' + id });
 });
-SHORTCUTS.push({ key: BUTTON.RED, where: 'everywhere', action: 'screenOff' },
+SHORTCUTS.push({ key: BUTTON.RED, where: 'everywhere', action: 'vot' },
     { key: BUTTON.GREEN, where: 'screens', action: 'watchLater' }, { key: BUTTON.GREEN, where: 'player', action: 'subtitles' },
     { key: BUTTON.YELLOW, where: 'screens', action: 'resume' }, { key: BUTTON.YELLOW, where: 'player', action: 'saveLater' },
     { key: BUTTON.BLUE, where: 'screens', action: 'history' }, { key: BUTTON.BLUE, where: 'player', action: 'chat' },
@@ -554,7 +554,7 @@ var DEFAULTS: Prefs = { skip: ['sponsor', 'selfpromo', 'interaction', 'intro', '
     listLayout: 'stage', listPreview: 'sound', listAutoplay: true, listNumbers: 'charts', listDetails: true, listButtons: ['play', 'shuffle', 'repeat', 'save', 'shortcut'],
     listCarryOn: true, listKeep: true, listNext: 0, listDown: 'row', listSide: 'over', clock: 'normal', clock12: false, videoClock: 'off', videoClockBar: false, barTime: 'length', homeContinue: true, homeNext: true, homeLater: true, homeNew: true,
     homeRowSubs: true, homeRowHome: false, homeRowLater: false, tvRows: [], chaptersPause: false, keyboard: 'app', songScreen: 'drift', songBackground: 'blur', songStill: true, shortsRing: 'fades', shortsGlow: false, jumpOn: 'press', quickJumps: true, background: '', sidebar: '', highlight: '', text: '', sidebarText: '', inputs: '', buttons: '', icons: '', railIcons: '', customLook: null, savedLooks: [], font: '', textSizes: {}, backgroundStyle: '', sidebarStyle: '', inputsStyle: '', buttonsStyle: '',
-    progressBar: '', progressLoaded: '', signColour: '', signColour2: '', signColour3: '', playerPanels: '', whoLook: 'dark', subsLayout: '', tileSizes: '', subsRelevant: true, logo: 'red', lookLogo: '', lookSign: '', homeIcon: 'red', homeName: '', homeColor: '', dearrow: '', aiList: '', aiMaybe: '', aiLabel: '', aiInSubs: false, aiChannels: [], aiNever: [],
+    progressBar: '', progressLoaded: '', signColour: '', signColour2: '', signColour3: '', playerPanels: '', whoLook: 'dark', subsLayout: '', tileSizes: '', subsRelevant: true, logo: 'youtube', lookLogo: '', lookSign: '', homeIcon: 'youtube', homeName: '', homeColor: '', dearrow: '', aiList: '', aiMaybe: '', aiLabel: '', aiInSubs: false, aiChannels: [], aiNever: [],
     dearrowOptions: ['thumbnails', 'frames', 'tidy'], keyboardRecent: [], colourRecent: [], shortcuts: SHORTCUTS,
     screenOff: 'iris', castWakes: false, screenWake: 'any', versionCheck: 'notify',
     filterShorter: 0, filterLonger: 0, hideHome: [], hideSubs: [], hideSearch: [], hideChannel: [], hideLater: [], hideRelated: [], homeRows: [], hiddenRows: [],

@@ -45,6 +45,7 @@ export interface Logo {
  * chosen falls back to the first, here and on the home screen; the Android shell keeps their entries, so that one
  * showing is never taken off the launcher, and is switched to the first at the next start: ui/home-screen.ts) */
 export var LOGOS: Logo[] = [
+    { id: 'youtube', name: 'YouTube', file: 'logo-yt' },
     { id: 'red', name: tr('Red'), file: 'logo-3' },
     { id: 'framed', name: tr('Framed'), file: 'logo-4' },
     { id: 'rust', name: tr('Rust'), file: 'logo-7' },

@@ -81,6 +81,9 @@ import { forgetWatched, noteWatched, startPicture, watchedAt } from './views/til
 import { SubscriptionsView } from './views/subscriptions.js';
 import { ShortcutPrompt, wayLines } from './views/shortcuts.js';
 import { LibraryView } from './views/library.js';
+import { getVotAuthLayer, handleVotAuthKey, isVotAuthModalOpen } from './vot/auth-modal.js';
+import { setVotContextProvider, votToggle } from './vot/controller.js';
+import { votWarmup } from './vot/protocol.js';
 
 // The build version (filled in by tools/build_app.mjs), exposed on the page
 document.documentElement.setAttribute('data-version', '__BOLLI_VERSION__');
@@ -145,6 +148,8 @@ takesPointer(menu.el, function (target, under) {
 var tv = new TvApp(document.body);
 mark('tv app');
 var own = new OwnPlayer(document.body);
+setVotContextProvider(function () { return own.votContext(); });
+setTimeout(votWarmup, 2500);
 mark('player');
 /** A video tile's menu (OK held) */
 var tileMenu = new SidePanel(document.body);
@@ -2699,6 +2704,8 @@ function goTo(s: Shortcut): void {
     var videos = t ? t.videos || t.channel : null;
     if (s.action === 'screenOff') {
         screenOff();
+    } else if (s.action === 'vot') {
+        votToggle();
     } else if (s.action === 'subscribe') {
         subscribeShortcut();
     } else if (s.action === 'resume') {
@@ -3209,6 +3216,10 @@ function pointerLayer(): Layer | null {
     if (black) {
         return { el: black };
     }
+    var votLayer = getVotAuthLayer();
+    if (votLayer) {
+        return { el: votLayer };
+    }
     if (question.shown) {
         return { el: question.el };
     }
@@ -3231,6 +3242,9 @@ function pressKey(code: number): boolean {
     idleSoon();
     // The screen off: a key wakes it (any, or only Screen off's button) and does nothing else (a playlist's stage plays on)
     if (screenKey(code)) {
+        return true;
+    }
+    if (isVotAuthModalOpen() && handleVotAuthKey(code)) {
         return true;
     }
     // A shortcut acting where it is (Screen off, Subscribe): the screen left as it is, a tile's preview playing on (no
@@ -3278,7 +3292,7 @@ setActive({ onKey: pressKey });
 /** The key is a shortcut that acts where it is (Screen off, Subscribe / unsubscribe) */
 function staysPut(code: number): boolean {
     var s = shortcutAt(code, own.busy ? PLAYER : SCREENS);
-    return !!s && (s.action === 'screenOff' || s.action === 'subscribe');
+    return !!s && (s.action === 'screenOff' || s.action === 'subscribe' || s.action === 'vot');
 }
 
 // OK where holding it means nothing (all but a video tile's menu and what a screen holds: screenHolds) acts as it

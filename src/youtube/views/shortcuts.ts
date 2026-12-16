@@ -27,6 +27,7 @@ import { Pills } from '../ui/pills.js';
 import { Question } from '../ui/question.js';
 import { PanelLine, SidePanel } from '../ui/side-panel.js';
 import { toast } from '../ui/toast.js';
+import { vt } from '../vot/i18n.js';
 
 /** What a shortcut can do: its action, name, what it does; a channel's or a playlist's target; kind: 'go' (where it
  * works is chosen), 'player', 'jump' (the numbers), 'channel' or 'playlist' (pick one), 'overview', 'reset', 'head' (a
@@ -142,6 +143,7 @@ function catalog(sections: Section[]): Entry[] {
         entry('playlist', '', tr('A playlist…'), tr('Pick one of your playlists, then what its button does: open it, play it or play it shuffled.')));
     custom('playlist');
     list.push(entry('head', '', tr('More'), ''),
+        go('vot', vt('shortcutName'), vt('shortcutAbout')),
         go('screenOff', tr('Screen off'), tr('The screen goes black while the sound plays on, as Settings › Screen off shows it; Waking the screen there says which buttons wake it.')),
         go('subscribe', tr('Subscribe / unsubscribe'), tr('In a video, its channel; on the screens, the channel of the video or channel you are on. Unsubscribing asks for a second press.')),
         go('resume', tr('Continue the last video'), tr('The video you closed last, from where you stopped.')),
