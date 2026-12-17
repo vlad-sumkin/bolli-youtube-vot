@@ -67,12 +67,12 @@ export var LANGUAGES: { code: string; name: string }[] = [
 
 var LANGUAGE_KEY = 'youtube.language';
 
-var code = known(load<string>(LANGUAGE_KEY) || 'en');
+var code = known(load<string>(LANGUAGE_KEY) || 'ru');
 var table: { [english: string]: string } = code === 'en' ? {} : readJson('lang/' + code + '.json') || {};
 
-/** code if the app has it, else English */
+/** code if the app has it, else Russian */
 function known(c: string): string {
-    return LANGUAGES.some(function (l) { return l.code === c; }) ? c : 'en';
+    return LANGUAGES.some(function (l) { return l.code === c; }) ? c : 'ru';
 }
 
 /** A JSON object beside index.html, read at once (synchronously; null if it cannot be read) */
@@ -144,7 +144,7 @@ export function pluralForm(c: string, n: number, count: number): number {
     return n === 1 ? 0 : 1;
 }
 
-/** The chosen language's code ('en' by default) */
+/** The chosen language's code ('ru' by default) */
 export function language(): string {
     return code;
 }

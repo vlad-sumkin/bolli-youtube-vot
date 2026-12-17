@@ -143,7 +143,6 @@ function catalog(sections: Section[]): Entry[] {
         entry('playlist', '', tr('A playlist…'), tr('Pick one of your playlists, then what its button does: open it, play it or play it shuffled.')));
     custom('playlist');
     list.push(entry('head', '', tr('More'), ''),
-        go('vot', vt('shortcutName'), vt('shortcutAbout')),
         go('screenOff', tr('Screen off'), tr('The screen goes black while the sound plays on, as Settings › Screen off shows it; Waking the screen there says which buttons wake it.')),
         go('subscribe', tr('Subscribe / unsubscribe'), tr('In a video, its channel; on the screens, the channel of the video or channel you are on. Unsubscribing asks for a second press.')),
         go('resume', tr('Continue the last video'), tr('The video you closed last, from where you stopped.')),
@@ -152,6 +151,7 @@ function catalog(sections: Section[]): Entry[] {
         go('shorts', tr('Shorts on/off'), tr('Hides Shorts everywhere, or shows them again as Settings › Filters › Shorts had them; the screen you are on shows it at once.')),
         go('accounts', tr('Switch account'), tr('"Who\'s watching?": your accounts.')),
         entry('head', '', tr('In the player'), ''),
+        player('vot', vt('shortcutName'), vt('shortcutAbout')),
         player('chat', tr('Live chat on/off'), tr('Shows or hides a live stream\'s chat.')),
         player('chatSettings', tr('Live chat settings'), tr('The live chat settings over the stream.')),
         player('subtitles', tr('Subtitles on/off'), tr('Subtitles in the language you chose last, or off.')),

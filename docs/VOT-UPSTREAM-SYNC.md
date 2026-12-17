@@ -14,18 +14,19 @@
 | `tools/package-ipk.py`, `tools/test-vot.mjs`, `tools/sync-upstream.sh`, `tools/generate-update-manifests.py` | Сборка `.ipk`, автотесты, скрипт синхронизации, генератор манифестов обновлений |
 | `.github/workflows/auto-sync-release.yml` | Автосинхронизация с upstream, сборка `.ipk`, публикация релизов и ветки `updates` |
 
-### 2. Точечные хуки в файлах upstream (11 файлов)
+### 2. Точечные хуки в файлах upstream (12 файлов)
 
 | Файл | Что добавлено и что сохранять |
 | --- | --- |
 | `apps/bolli-youtube/appinfo.json` | Версия 1-в-1 с upstream (`0.1.402` = `0.1.402`) и иконки `icon-yt-*.png`, `#ffffff` |
 | `src/youtube/api/version-check.ts` | `CHECK_URL` указывает на ветку `updates` форка (`vlad-sumkin/bolli-youtube-vot`) |
 | `src/youtube/api/update.ts` | `LIST` указывает на `apps.json` в ветке `updates` форка |
-| `src/youtube/api/prefs.ts` | Красная кнопка `action: 'vot'`, `logo: 'youtube'`, `homeIcon: 'youtube'` |
+| `src/youtube/api/prefs.ts` | Красная кнопка `where: 'player', action: 'vot'`, `logo: 'youtube'`, `homeIcon: 'youtube'` |
+| `src/youtube/core/i18n.ts` | Глобальный язык по умолчанию `'ru'` при чистой установке |
 | `src/youtube/ui/home-screen.ts` | `APP_COLOR = '#ffffff'` |
 | `src/youtube/ui/logo.ts` | Вариант логотипа `youtube` (`logo-yt`) в `LOGOS` |
 | `src/youtube/ui/toast.ts` | Параметр `stay` в `toast()` и функция `hideToast()` |
-| `src/youtube/views/shortcuts.ts` | Действие `go('vot', ...)` в списке быстрых кнопок |
+| `src/youtube/views/shortcuts.ts` | Действие `player('vot', ...)` в разделе «В плеере» |
 | `src/youtube/views/settings.ts` | `votSettingsGroup(votRefresh)` в разделе Add-ons и callback `votRefresh` |
 | `src/youtube/player/own-player.ts` | Методы `votContext()` и вызов `votOnVideoChange()` в `reset()` |
 | `src/youtube/main.ts` | `setVotContextProvider`, `votWarmup`, `goTo` (`'vot'`), `pointerLayer`, `pressKey`, `staysPut` |

@@ -513,7 +513,7 @@ var SHORTCUTS: Shortcut[] = [];
 ['settings', 'home', 'subscriptions', 'library', 'gaming', 'podcasts', 'music', 'movies', 'sports', 'search'].forEach(function (id, n) {
     SHORTCUTS.push({ key: BUTTON.NUM_0 + n, where: 'everywhere', action: 'section:' + id });
 });
-SHORTCUTS.push({ key: BUTTON.RED, where: 'everywhere', action: 'vot' },
+SHORTCUTS.push({ key: BUTTON.RED, where: 'player', action: 'vot' },
     { key: BUTTON.GREEN, where: 'screens', action: 'watchLater' }, { key: BUTTON.GREEN, where: 'player', action: 'subtitles' },
     { key: BUTTON.YELLOW, where: 'screens', action: 'resume' }, { key: BUTTON.YELLOW, where: 'player', action: 'saveLater' },
     { key: BUTTON.BLUE, where: 'screens', action: 'history' }, { key: BUTTON.BLUE, where: 'player', action: 'chat' },
