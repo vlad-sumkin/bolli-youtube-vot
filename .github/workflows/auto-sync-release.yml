@@ -119,9 +119,9 @@ jobs:
               echo '```'
             } > /tmp/issue-body.md
 
-            ISSUES_JSON="$(gh issue list --repo "${{ github.repository }}" --state open --limit 50 --json number,title)"
-            export ISSUES_JSON
-            EXISTING_NUM="$(python3 - <<'PY'
+            if ISSUES_JSON="$(gh issue list --repo "${{ github.repository }}" --state open --limit 50 --json number,title 2>/dev/null)"; then
+              export ISSUES_JSON
+              EXISTING_NUM="$(python3 - <<'PY'
           import json, os
           tag = os.environ["UPSTREAM_TAG"]
           for item in json.loads(os.environ["ISSUES_JSON"]):
@@ -129,11 +129,12 @@ jobs:
                   print(item["number"])
                   break
           PY
-            )"
-            if [[ -z "$EXISTING_NUM" ]]; then
-              gh issue create --repo "${{ github.repository }}" \
-                --title "Auto-sync failed for ${UPSTREAM_TAG}" \
-                --body-file /tmp/issue-body.md
+              )"
+              if [[ -z "$EXISTING_NUM" ]]; then
+                gh issue create --repo "${{ github.repository }}" \
+                  --title "Auto-sync failed for ${UPSTREAM_TAG}" \
+                  --body-file /tmp/issue-body.md || true
+              fi
             fi
             exit "$RC"
           fi
@@ -218,9 +219,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           UPSTREAM_TAG: ${{ steps.check.outputs.upstream_tag }}
         run: |
-          ISSUES_JSON="$(gh issue list --repo "${{ github.repository }}" --state open --limit 50 --json number,title)"
-          export ISSUES_JSON
-          python3 - <<'PY'
+          if ISSUES_JSON="$(gh issue list --repo "${{ github.repository }}" --state open --limit 50 --json number,title 2>/dev/null)"; then
+            export ISSUES_JSON
+            python3 - <<'PY'
           import json, os, subprocess
           tag = os.environ["UPSTREAM_TAG"]
           repo = os.environ["GITHUB_REPOSITORY"]
@@ -232,3 +233,4 @@ jobs:
                       check=True,
                   )
           PY
+          fi
