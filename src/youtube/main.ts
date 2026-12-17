@@ -2691,7 +2691,7 @@ function runShortcut(code: number): boolean {
 }
 
 /** History, Watch later and Liked videos: their pages */
-var YOUR_PAGES: { [action: string]: string } = { history: 'FEhistory', watchLater: 'VLWL', liked: 'VLLL' };
+var YOUR_PAGES: { [action: string]: string } = { history: 'FEhistory', watchLater: 'VLWL', liked: 'VLLL', playlists: 'FEplaylist_aggregation' };
 
 /** A go-to shortcut: Screen off and Subscribe (in the player too, the video playing on), a video played (the last one,
  * a channel's newest, a playlist), or a screen of the rail, a page (History, Watch later, Liked videos, a channel's, a

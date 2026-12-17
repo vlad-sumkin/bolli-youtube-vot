@@ -129,6 +129,7 @@ function catalog(sections: Section[]): Entry[] {
         go('history', tr('History'), tr('What you watched, newest first.')),
         go('watchLater', tr('Watch later'), tr('Your Watch later list.')),
         go('liked', tr('Liked videos'), tr('The videos you liked.')),
+        go('playlists', tr('Playlists'), vt('playlistsAbout')),
         entry('head', '', tr('Your channels'), ''),
         entry('channel', '', tr('A channel…'), tr('Pick one of your subscriptions, then what its button opens: its page, its videos or its newest video.')));
     var custom = function (kind: string): void {

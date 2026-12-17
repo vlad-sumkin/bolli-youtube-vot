@@ -263,10 +263,10 @@ const hookChecks = [
     ['src/youtube/ui/home-screen.ts', ["APP_COLOR = '#ffffff'"]],
     ['src/youtube/ui/logo.ts', ['logo-yt']],
     ['src/youtube/ui/toast.ts', ['export function hideToast']],
-    ['src/youtube/views/shortcuts.ts', ["player('vot'"]],
+    ['src/youtube/views/shortcuts.ts', ["player('vot'", "go('playlists'"]],
     ['src/youtube/views/settings.ts', ['votSettingsGroup']],
     ['src/youtube/player/own-player.ts', ['votContext():', 'votOnVideoChange();']],
-    ['src/youtube/main.ts', ['setVotContextProvider', 'votWarmup', 'votToggle', 'getVotAuthLayer', 'handleVotAuthKey', "s.action === 'vot'"]]
+    ['src/youtube/main.ts', ['setVotContextProvider', 'votWarmup', 'votToggle', 'getVotAuthLayer', 'handleVotAuthKey', "s.action === 'vot'", 'FEplaylist_aggregation']]
 ];
 for (const [relPath, needles] of hookChecks) {
     const content = fs.readFileSync(path.join(ROOT, relPath), 'utf8');
