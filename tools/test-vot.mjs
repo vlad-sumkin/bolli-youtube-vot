@@ -259,7 +259,7 @@ const hookChecks = [
     ['src/youtube/api/update.ts', ["var LIST = 'https://raw.githubusercontent.com/vlad-sumkin/bolli-youtube-vot/updates/apps.json';"]],
     ['src/youtube/api/prefs.ts', ["where: 'player', action: 'vot'", "logo: 'youtube'", "homeIcon: 'youtube'"]],
     ['src/youtube/core/i18n.ts', ["load<string>(LANGUAGE_KEY) || 'ru'"]],
-    ['src/youtube/vot/i18n.ts', ['Запустить русскую озвучку видео (VOT)']],
+    ['src/youtube/vot/i18n.ts', ['Русская озвучка видео (VOT)']],
     ['src/youtube/ui/home-screen.ts', ["APP_COLOR = '#ffffff'"]],
     ['src/youtube/ui/logo.ts', ['logo-yt']],
     ['src/youtube/ui/toast.ts', ['export function hideToast']],

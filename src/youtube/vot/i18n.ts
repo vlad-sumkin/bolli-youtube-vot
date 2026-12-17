@@ -5,7 +5,7 @@ import { language } from '../core/i18n.js';
 var RU: { [key: string]: string } = {
     addonName: 'Озвучка Яндекс (VOT)',
     addonSummary: 'Закадровый перевод видео через Яндекс VOT. По умолчанию включается красной кнопкой пульта во время просмотра.',
-    shortcutName: 'Запустить русскую озвучку видео (VOT)',
+    shortcutName: 'Русская озвучка видео (VOT)',
     shortcutAbout: 'Включает или выключает закадровый перевод видео через Яндекс VOT.',
     accountLabel: 'Яндекс аккаунт',
     accountSummary: 'Авторизация в Яндексе нужна для режима «Живые голоса».',
@@ -52,7 +52,7 @@ var RU: { [key: string]: string } = {
 var EN: { [key: string]: string } = {
     addonName: 'Yandex VOT',
     addonSummary: 'Voice-over video translation via Yandex VOT. Triggered manually by the Red button while watching.',
-    shortcutName: 'Start voice-over translation (VOT)',
+    shortcutName: 'Voice-over translation (VOT)',
     shortcutAbout: 'Toggles Yandex VOT voice-over translation in the player.',
     accountLabel: 'Yandex account',
     accountSummary: 'Yandex sign-in is required for Lively Voices mode.',
