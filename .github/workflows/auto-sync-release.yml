@@ -1,0 +1,234 @@
+name: Auto Sync Upstream & Release
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      force_tag:
+        description: 'Optional upstream release tag (e.g. v0.1.403). Defaults to latest release.'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: auto-sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync-and-release:
+    runs-on: ubuntu-latest
+    env:
+      UPSTREAM_REPO: aktiwers/bolli-youtube
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Check upstream latest release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_TAG: ${{ inputs.force_tag }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, re, subprocess, urllib.request
+
+          repo = os.environ["UPSTREAM_REPO"]
+          forced = os.environ.get("FORCE_TAG", "").strip()
+          url = (
+              f"https://api.github.com/repos/{repo}/releases/tags/{forced}"
+              if forced else
+              f"https://api.github.com/repos/{repo}/releases/latest"
+          )
+          req = urllib.request.Request(url, headers={
+              "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "bolli-youtube-vot-sync"
+          })
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              rel = json.loads(resp.read().decode("utf-8"))
+
+          tag = rel["tag_name"]
+          ver = tag.lstrip("v")
+          if not re.match(r"^\d+\.\d+\.\d+$", ver):
+              raise ValueError(f"Unexpected upstream release tag: {tag}")
+
+          local_ver = json.load(open("apps/bolli-youtube/appinfo.json", encoding="utf-8"))["version"]
+          vot_tag = f"v{ver}-vot"
+          has_tag = subprocess.run(
+              ["git", "rev-parse", "-q", "--verify", f"refs/tags/{vot_tag}"],
+              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+          ).returncode == 0
+
+          needs_sync = "false" if (has_tag or local_ver == ver) else "true"
+          print(f"upstream_tag={tag}")
+          print(f"upstream_ver={ver}")
+          print(f"local_ver={local_ver}")
+          print(f"needs_sync={needs_sync}")
+          PY
+
+      - name: Merge upstream, build, test, and package IPK
+        if: steps.check.outputs.needs_sync == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ steps.check.outputs.upstream_tag }}
+          UPSTREAM_VER: ${{ steps.check.outputs.upstream_ver }}
+        run: |
+          if ! git remote get-url upstream >/dev/null 2>&1; then
+            git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          fi
+          git fetch upstream --tags
+
+          set +e
+          ./tools/sync-upstream.sh --ref "refs/tags/${UPSTREAM_TAG}" > /tmp/sync.log 2>&1
+          RC=$?
+          set -e
+          cat /tmp/sync.log
+
+          if [[ $RC -ne 0 ]]; then
+            CONFLICTS="$(git diff --name-only --diff-filter=U || true)"
+            {
+              echo "Автосинхронизация с релизом \`${UPSTREAM_TAG}\` завершилась ошибкой (код \`${RC}\`)."
+              echo ""
+              if [[ -n "$CONFLICTS" ]]; then
+                echo "### Конфликтующие файлы"
+                echo '```'
+                echo "$CONFLICTS"
+                echo '```'
+                echo ""
+              fi
+              echo "### Хвост лога"
+              echo '```'
+              tail -n 60 /tmp/sync.log
+              echo '```'
+            } > /tmp/issue-body.md
+
+            ISSUES_JSON="$(gh issue list --repo "${{ github.repository }}" --state open --limit 50 --json number,title)"
+            export ISSUES_JSON
+            EXISTING_NUM="$(python3 - <<'PY'
+          import json, os
+          tag = os.environ["UPSTREAM_TAG"]
+          for item in json.loads(os.environ["ISSUES_JSON"]):
+              if "Auto-sync failed" in item["title"] and tag in item["title"]:
+                  print(item["number"])
+                  break
+          PY
+            )"
+            if [[ -z "$EXISTING_NUM" ]]; then
+              gh issue create --repo "${{ github.repository }}" \
+                --title "Auto-sync failed for ${UPSTREAM_TAG}" \
+                --body-file /tmp/issue-body.md
+            fi
+            exit "$RC"
+          fi
+
+      - name: Commit, tag, and push main
+        if: steps.check.outputs.needs_sync == 'true'
+        env:
+          UPSTREAM_VER: ${{ steps.check.outputs.upstream_ver }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore: sync upstream Bolli YouTube ${UPSTREAM_VER}"
+          git tag -a "v${UPSTREAM_VER}-vot" -m "Bolli YouTube VOT ${UPSTREAM_VER}"
+          git push origin "HEAD:main" "v${UPSTREAM_VER}-vot"
+
+      - name: Publish GitHub Release with IPK
+        if: steps.check.outputs.needs_sync == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ steps.check.outputs.upstream_tag }}
+          UPSTREAM_VER: ${{ steps.check.outputs.upstream_ver }}
+        run: |
+          IPK_PATH="output/org.bolli.youtube_${UPSTREAM_VER}_all.ipk"
+          export IPK_PATH
+          SHA256="$(sha256sum "$IPK_PATH" | awk '{print $1}')"
+          export SHA256
+          python3 - <<'PY'
+          import os
+          ver = os.environ["UPSTREAM_VER"]
+          tag = os.environ["UPSTREAM_TAG"]
+          up_repo = os.environ["UPSTREAM_REPO"]
+          ipk_name = os.path.basename(os.environ["IPK_PATH"])
+          sha = os.environ["SHA256"]
+          text = (
+              f"Автоматическая синхронизация с upstream [{up_repo} {tag}]"
+              f"(https://github.com/{up_repo}/releases/tag/{tag}) "
+              "с сохранением Яндекс VOT, OAuth «живых голосов» и нативного сервиса `org.bolli.youtube.vot`.\n\n"
+              f"- **SHA-256 (`{ipk_name}`):** `{sha}`\n"
+          )
+          open("/tmp/release-notes.md", "w", encoding="utf-8").write(text)
+          PY
+          gh release create "v${UPSTREAM_VER}-vot" "$IPK_PATH" \
+            --repo "${{ github.repository }}" \
+            --title "Bolli YouTube VOT ${UPSTREAM_VER}" \
+            --notes-file /tmp/release-notes.md
+
+      - name: Update updates branch manifests
+        if: steps.check.outputs.needs_sync == 'true'
+        env:
+          UPSTREAM_VER: ${{ steps.check.outputs.upstream_ver }}
+        run: |
+          python3 tools/generate-update-manifests.py \
+            --version "${UPSTREAM_VER}" \
+            --ipk "output/org.bolli.youtube_${UPSTREAM_VER}_all.ipk" \
+            --out-dir /tmp/vot-updates \
+            --repo "${{ github.repository }}" \
+            --tag "v${UPSTREAM_VER}-vot"
+
+          UPDATES_DIR="/tmp/updates-worktree"
+          rm -rf "$UPDATES_DIR"
+          if git ls-remote --exit-code --heads origin updates >/dev/null 2>&1; then
+            git fetch origin updates
+            git worktree add -B updates "$UPDATES_DIR" origin/updates
+          else
+            git worktree add --orphan -b updates "$UPDATES_DIR"
+          fi
+
+          rm -rf "${UPDATES_DIR:?}/v1" "${UPDATES_DIR:?}/apps.json"
+          cp -r /tmp/vot-updates/* "$UPDATES_DIR/"
+          git -C "$UPDATES_DIR" config user.name "github-actions[bot]"
+          git -C "$UPDATES_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$UPDATES_DIR" add -A
+          if ! git -C "$UPDATES_DIR" diff --cached --quiet; then
+            git -C "$UPDATES_DIR" commit -m "chore(updates): publish ${UPSTREAM_VER}"
+            git -C "$UPDATES_DIR" push origin updates
+          fi
+
+      - name: Close open sync failure issue if resolved
+        if: steps.check.outputs.needs_sync == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ steps.check.outputs.upstream_tag }}
+        run: |
+          ISSUES_JSON="$(gh issue list --repo "${{ github.repository }}" --state open --limit 50 --json number,title)"
+          export ISSUES_JSON
+          python3 - <<'PY'
+          import json, os, subprocess
+          tag = os.environ["UPSTREAM_TAG"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          for item in json.loads(os.environ["ISSUES_JSON"]):
+              if "Auto-sync failed" in item["title"] and tag in item["title"]:
+                  subprocess.run(
+                      ["gh", "issue", "close", str(item["number"]), "--repo", repo,
+                       "--comment", f"Resolved automatically by successful sync to {tag}."],
+                      check=True,
+                  )
+          PY

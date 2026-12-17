@@ -11,14 +11,16 @@
 | `src/youtube/vot/*` | Ядро перевода (protobuf, OAuth, QR-модал, плеер, громкость, настройки, i18n) |
 | `services/org.bolli.youtube.vot/*` | Встроенный webOS JS-сервис (`service.js` + резервный `volume.sh`) |
 | `apps/bolli-youtube/icon-yt-*.png`, `logo-yt.*`, `vot.png` | Иконки YouTube и VOT |
-| `tools/package-ipk.py`, `tools/test-vot.mjs`, `tools/sync-upstream.sh` | Сборка `.ipk`, автотесты, скрипт синхронизации |
+| `tools/package-ipk.py`, `tools/test-vot.mjs`, `tools/sync-upstream.sh`, `tools/generate-update-manifests.py` | Сборка `.ipk`, автотесты, скрипт синхронизации, генератор манифестов обновлений |
+| `.github/workflows/auto-sync-release.yml` | Автосинхронизация с upstream, сборка `.ipk`, публикация релизов и ветки `updates` |
 
-### 2. Точечные хуки в файлах upstream (10 файлов)
+### 2. Точечные хуки в файлах upstream (11 файлов)
 
 | Файл | Что добавлено и что сохранять |
 | --- | --- |
 | `apps/bolli-youtube/appinfo.json` | Версия 1-в-1 с upstream (`0.1.402` = `0.1.402`) и иконки `icon-yt-*.png`, `#ffffff` |
-| `src/youtube/api/version-check.ts` | `var CHECK_URL = '';` (отключает автоперезапись оригинальным Bolli) |
+| `src/youtube/api/version-check.ts` | `CHECK_URL` указывает на ветку `updates` форка (`vlad-sumkin/bolli-youtube-vot`) |
+| `src/youtube/api/update.ts` | `LIST` указывает на `apps.json` в ветке `updates` форка |
 | `src/youtube/api/prefs.ts` | Красная кнопка `action: 'vot'`, `logo: 'youtube'`, `homeIcon: 'youtube'` |
 | `src/youtube/ui/home-screen.ts` | `APP_COLOR = '#ffffff'` |
 | `src/youtube/ui/logo.ts` | Вариант логотипа `youtube` (`logo-yt`) в `LOGOS` |
@@ -28,16 +30,22 @@
 | `src/youtube/player/own-player.ts` | Методы `votContext()` и вызов `votOnVideoChange()` в `reset()` |
 | `src/youtube/main.ts` | `setVotContextProvider`, `votWarmup`, `goTo` (`'vot'`), `pointerLayer`, `pressKey`, `staysPut` |
 
-## Порядок обновления из upstream
+## Автоматическая синхронизация и обновления на ТВ
+
+- **GitHub Actions (`.github/workflows/auto-sync-release.yml`)** по расписанию (раз в 6 часов) и при ручном запуске (`workflow_dispatch`) проверяет последний релиз `aktiwers/bolli-youtube`, запускает `./tools/sync-upstream.sh --ref refs/tags/<tag>`, собирает `.ipk`, публикует тег `v<ver>-vot` + GitHub Release и обновляет `v1/check` и `apps.json` в orphan-ветке `updates`.
+- При возникновении реального конфликта кода workflow останавливается без выпуска битого релиза и автоматически создаёт Issue с деталями конфликта.
+- Ветка **`updates`** содержит только `v1/check` и `apps.json`, откуда приложение на ТВ само проверяет и скачивает свежие версии.
+
+## Порядок ручного обновления из upstream
 
 1. Убедитесь, что рабочее дерево чистое (`git status`).
 2. Запустите синхронизацию:
    ```bash
    ./tools/sync-upstream.sh
    ```
-   При необходимости явно задайте версию: `./tools/sync-upstream.sh --version X.Y.Z`.
-3. Скрипт сам подтянет `upstream/main`, выполнит `git merge --no-commit --no-ff upstream/main`, обновит `appinfo.json` (версия + иконки), переустановит зависимости при изменении `package.json`, затем прогонит `npm run build`, `node tools/test-vot.mjs` (включая **Suite 11: Upstream Hook Integrity Guard**) и `python3 tools/package-ipk.py`.
-4. Если при `git merge` возник конфликт (чаще всего `README.md`):
+   При необходимости явно задайте ветку/тег или версию: `./tools/sync-upstream.sh --ref upstream/main --version X.Y.Z`.
+3. Скрипт сам подтянет `upstream` с тегами, выполнит `git merge --no-commit --no-ff`, автоматически разрешит безопасные метаданные (`README.md`, `apps/bolli-youtube/appinfo.json`), восстановит иконки YouTube и версию, переустановит зависимости при изменении `package.json`, затем прогонит `npm run build`, `node tools/test-vot.mjs` (включая **Suite 11–12**) и `python3 tools/package-ipk.py`.
+4. Если при `git merge` возник конфликт кода в `src/`:
    - оставьте версию 1-в-1 с upstream и иконки YouTube в `appinfo.json`, а также все VOT-хуки из таблицы выше;
    - проверьте сборкой и тестами: `npm run build && node tools/test-vot.mjs && python3 tools/package-ipk.py`.
 5. Зафиксируйте коммит, тег (с суффиксом `-vot`, чтобы не пересекаться с тегами `v*` из upstream) и релиз:

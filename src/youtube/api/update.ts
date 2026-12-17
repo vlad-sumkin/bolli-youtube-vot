@@ -21,8 +21,8 @@ import { problem } from '../core/problems.js';
 import { prefs } from './prefs.js';
 import { appVersion, isNewer, knowLatest, newerVersion } from './version-check.js';
 
-/** Bolli's Homebrew list, every release named in it as it goes out */
-var LIST = 'https://aktiwers.github.io/bolli-homebrew/apps.json';
+/** VOT fork Homebrew-format package index on the updates branch. */
+var LIST = 'https://raw.githubusercontent.com/vlad-sumkin/bolli-youtube-vot/updates/apps.json';
 var APP = 'org.bolli.youtube';
 var CHANNEL = 'luna://org.webosbrew.hbchannel.service/install';
 /** webOS's bus answering for a service that is not there (luna-service2: "Service does not exist: <name>."; any

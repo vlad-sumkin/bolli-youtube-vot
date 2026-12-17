@@ -7,14 +7,19 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
 FORCE_VERSION=""
+TARGET_REF="upstream/main"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --version)
             FORCE_VERSION="${2:-}"
             shift 2
             ;;
+        --ref)
+            TARGET_REF="${2:-}"
+            shift 2
+            ;;
         -h|--help)
-            echo "Usage: ./tools/sync-upstream.sh [--version X.Y.Z]"
+            echo "Usage: ./tools/sync-upstream.sh [--ref GIT_REF] [--version X.Y.Z]"
             exit 0
             ;;
         *)
@@ -38,35 +43,54 @@ fi
 echo "Fetching upstream..."
 git fetch upstream --tags
 
-INCOMING="$(git log HEAD..upstream/main --oneline)"
+INCOMING="$(git log "HEAD..${TARGET_REF}" --oneline)"
 if [[ -z "$INCOMING" ]]; then
-    echo "Already up to date with upstream/main."
+    echo "Already up to date with ${TARGET_REF}."
     exit 0
 fi
 
 PREV_VER="$(python3 -c 'import json; print(json.load(open("apps/bolli-youtube/appinfo.json"))["version"])')"
-UPSTREAM_VER="$(git show upstream/main:apps/bolli-youtube/appinfo.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+UPSTREAM_VER="$(git show "${TARGET_REF}:apps/bolli-youtube/appinfo.json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
 PREV_PKG_HASH="$(sha256sum package.json | awk '{print $1}')"
 
 echo "=== Current fork version : $PREV_VER ==="
-echo "=== Upstream version     : $UPSTREAM_VER ==="
+echo "=== Upstream ref         : $TARGET_REF ($UPSTREAM_VER) ==="
 echo "=== Incoming commits ==="
 echo "$INCOMING"
 
 set +e
-git merge --no-commit --no-ff upstream/main
+git merge --no-commit --no-ff "${TARGET_REF}"
 MERGE_RC=$?
 set -e
 
 if [[ $MERGE_RC -ne 0 ]]; then
-    echo "" >&2
-    echo "Merge paused due to conflicts in:" >&2
-    git diff --name-only --diff-filter=U >&2
-    echo "" >&2
-    echo "Resolve conflicts keeping VOT hooks (see docs/VOT-UPSTREAM-SYNC.md)," >&2
-    echo "keep YouTube icon + upstream version in apps/bolli-youtube/appinfo.json," >&2
-    echo "then run: npm run build && node tools/test-vot.mjs && python3 tools/package-ipk.py" >&2
-    exit 2
+    while IFS= read -r conflict_file; do
+        [[ -z "$conflict_file" ]] && continue
+        case "$conflict_file" in
+            README.md)
+                echo "Auto-resolving metadata conflict: keeping fork README.md"
+                git checkout --ours -- README.md
+                git add README.md
+                ;;
+            apps/bolli-youtube/appinfo.json)
+                echo "Auto-resolving metadata conflict: taking upstream appinfo.json base"
+                git checkout --theirs -- apps/bolli-youtube/appinfo.json
+                git add apps/bolli-youtube/appinfo.json
+                ;;
+        esac
+    done < <(git diff --name-only --diff-filter=U)
+
+    REMAINING_CONFLICTS="$(git diff --name-only --diff-filter=U)"
+    if [[ -n "$REMAINING_CONFLICTS" ]]; then
+        echo "" >&2
+        echo "Merge paused due to code conflicts in:" >&2
+        echo "$REMAINING_CONFLICTS" >&2
+        echo "" >&2
+        echo "Resolve conflicts keeping VOT hooks (see docs/VOT-UPSTREAM-SYNC.md)," >&2
+        echo "keep YouTube icon + upstream version in apps/bolli-youtube/appinfo.json," >&2
+        echo "then run: npm run build && node tools/test-vot.mjs && python3 tools/package-ipk.py" >&2
+        exit 2
+    fi
 fi
 
 TARGET_VER="$(python3 - "$UPSTREAM_VER" "$FORCE_VERSION" <<'PY'
@@ -97,10 +121,11 @@ data["extraLargeIcon"] = "icon-yt-192.png"
 data["iconColor"] = "#ffffff"
 open(path, "w", encoding="utf-8").write(json.dumps(data, indent=4) + "\n")
 PY
+git add apps/bolli-youtube/appinfo.json
 
 NEW_PKG_HASH="$(sha256sum package.json | awk '{print $1}')"
-if [[ "$NEW_PKG_HASH" != "$PREV_PKG_HASH" ]]; then
-    echo "package.json changed; running npm install..."
+if [[ ! -d node_modules || "$NEW_PKG_HASH" != "$PREV_PKG_HASH" ]]; then
+    echo "Installing npm dependencies..."
     npm install
 fi
 

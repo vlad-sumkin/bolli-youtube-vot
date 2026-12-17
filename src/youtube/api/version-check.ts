@@ -26,8 +26,8 @@ import { load, save } from '../core/store.js';
 import { utcDate } from '../core/time.js';
 import { prefs } from './prefs.js';
 
-/** Disabled in the VOT fork so upstream Bolli updates never overwrite VOT. */
-var CHECK_URL = '';
+/** VOT fork static version check (v1/check on the updates branch; raw.githubusercontent.com ignores query params). */
+var CHECK_URL = 'https://raw.githubusercontent.com/vlad-sumkin/bolli-youtube-vot/updates';
 /** The address in use: CHECK_URL, or the one a test gave (checkAt) */
 var address = CHECK_URL;
 var KEY = 'youtube.versionCheck';

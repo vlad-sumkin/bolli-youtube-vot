@@ -255,7 +255,8 @@ assert.ok(fs.existsSync(path.join(ROOT, 'apps/bolli-youtube/icon-yt-130.png')));
 // 11. Upstream Hook Integrity Guard (verifies upstream updates did not drop VOT hooks)
 const hookChecks = [
     ['apps/bolli-youtube/appinfo.json', ['icon-yt-80.png', 'icon-yt-130.png', '#ffffff']],
-    ['src/youtube/api/version-check.ts', ["var CHECK_URL = '';"]],
+    ['src/youtube/api/version-check.ts', ["var CHECK_URL = 'https://raw.githubusercontent.com/vlad-sumkin/bolli-youtube-vot/updates';"]],
+    ['src/youtube/api/update.ts', ["var LIST = 'https://raw.githubusercontent.com/vlad-sumkin/bolli-youtube-vot/updates/apps.json';"]],
     ['src/youtube/api/prefs.ts', ["action: 'vot'", "logo: 'youtube'", "homeIcon: 'youtube'"]],
     ['src/youtube/ui/home-screen.ts', ["APP_COLOR = '#ffffff'"]],
     ['src/youtube/ui/logo.ts', ['logo-yt']],
@@ -271,5 +272,34 @@ for (const [relPath, needles] of hookChecks) {
         assert.ok(content.includes(needle), `Missing VOT hook "${needle}" in ${relPath}`);
     }
 }
+const vcSrc = fs.readFileSync(path.join(ROOT, 'src/youtube/api/version-check.ts'), 'utf8');
+assert.equal(vcSrc.includes('bolli-version.workers.dev'), false, 'version-check.ts still points to upstream worker');
+const updSrc = fs.readFileSync(path.join(ROOT, 'src/youtube/api/update.ts'), 'utf8');
+assert.equal(updSrc.includes('aktiwers.github.io/bolli-homebrew'), false, 'update.ts still points to upstream apps.json');
 
-console.log('ALL UNIT CHECKS PASSED (UTF-8, Base64, HMAC, Protobuf golden vectors, MP3 frames, unity audio, service & volume ES5/filters, ES5 build outputs, upstream hook guard)');
+// 12. Update manifest generator check
+const manifestTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vot-manifest-test-'));
+try {
+    const dummyIpk = path.join(manifestTmpDir, 'org.bolli.youtube_0.1.402_all.ipk');
+    fs.writeFileSync(dummyIpk, 'dummy-ipk-bytes');
+    const outDir = path.join(manifestTmpDir, 'updates');
+    execFileSync('python3', [
+        path.join(ROOT, 'tools/generate-update-manifests.py'),
+        '--version', '0.1.402',
+        '--ipk', dummyIpk,
+        '--out-dir', outDir
+    ]);
+    const checkJson = JSON.parse(fs.readFileSync(path.join(outDir, 'v1/check'), 'utf8'));
+    assert.match(checkJson.latest, /^\d+\.\d+\.\d+$/);
+    const appsJson = JSON.parse(fs.readFileSync(path.join(outDir, 'apps.json'), 'utf8'));
+    const manifest = appsJson.packages?.[0]?.manifest;
+    assert.ok(manifest, 'Missing packages[0].manifest in generated apps.json');
+    assert.equal(manifest.id, 'org.bolli.youtube');
+    assert.equal(manifest.version, '0.1.402');
+    assert.ok(typeof manifest.ipkUrl === 'string' && manifest.ipkUrl.startsWith('https://'));
+    assert.match(manifest.ipkHash?.sha256 || '', /^[0-9a-f]{64}$/);
+} finally {
+    fs.rmSync(manifestTmpDir, { recursive: true, force: true });
+}
+
+console.log('ALL UNIT CHECKS PASSED (UTF-8, Base64, HMAC, Protobuf golden vectors, MP3 frames, unity audio, service & volume ES5/filters, ES5 build outputs, upstream hook guard, update manifests)');
