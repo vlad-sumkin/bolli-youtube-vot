@@ -1,6 +1,6 @@
 {
     "id": "org.bolli.youtube",
-    "version": "0.1.402",
+    "version": "0.1.403",
     "vendor": "bolli",
     "type": "web",
     "main": "index.html",
@@ -12,5 +12,9 @@
     "iconColor": "#ffffff",
     "disableBackHistoryAPI": true,
     "dialAppName": "youtube",
-    "mediaExtension": { "mse": { "enableAV1": true } }
+    "mediaExtension": {
+        "mse": {
+            "enableAV1": true
+        }
+    }
 }
