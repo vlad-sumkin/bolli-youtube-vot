@@ -2244,6 +2244,7 @@ export class OwnPlayer {
             videoId: want ? want.id : '',
             title: s && s.title || want && want.title || '',
             audioLang: detectAudioLangFromTracks(s ? s.audios : [], s ? s.captions : [], s ? s.translations : null),
+            captions: s && s.captions ? s.captions.map(function (c) { return { url: c.url, language: c.language, kind: c.kind }; }) : [],
             audioUrl: s && !s.sabr && origFmt && origFmt.url ? origFmt.url : '',
             audioSize: origFmt && origFmt.length ? origFmt.length : 0,
             duration: dur,

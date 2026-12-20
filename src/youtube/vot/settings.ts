@@ -2,7 +2,7 @@
 
 import { toast } from '../ui/toast.js';
 import { openVotAuthModal } from './auth-modal.js';
-import { clearVotOAuth, getValidOAuthToken, setVotPref, votPrefs, votSettingsStamp } from './config.js';
+import { clearVotOAuth, getValidOAuthToken, GOOGLE_VOICES, resolveGoogleVoice, setVotPref, votPrefs, VotProvider, votSettingsStamp } from './config.js';
 import { vt } from './i18n.js';
 
 export interface VotSettingItem {
@@ -28,9 +28,53 @@ export interface VotSettingsGroup {
 }
 
 function buildItems(onRefresh: () => void): VotSettingItem[] {
+    var prefs = votPrefs();
+    var provider = prefs.provider === 'google' ? 'google' : 'yandex';
     var token = getValidOAuthToken();
     var signedIn = !!token;
-    var user = votPrefs().oauthUser || 'Yandex';
+    var user = prefs.oauthUser || 'Yandex';
+
+    var providerItem: VotSettingItem = {
+        label: vt('providerLabel'),
+        summary: vt('providerSummary'),
+        picture: 'vot.png',
+        choices: {
+            list: function () {
+                return [
+                    { value: 'yandex', name: vt('providerYandex'), note: vt('providerYandexNote') },
+                    { value: 'google', name: vt('providerGoogle'), note: vt('providerGoogleNote') }
+                ];
+            },
+            isSet: function (v) { return votPrefs().provider === String(v); },
+            choose: function (v) {
+                var next: VotProvider = String(v) === 'google' ? 'google' : 'yandex';
+                setVotPref({ provider: next });
+                onRefresh();
+            }
+        }
+    };
+
+    var googleVoiceItem: VotSettingItem = {
+        label: vt('googleVoiceLabel'),
+        summary: vt('googleVoiceSummary'),
+        picture: 'vot.png',
+        choices: {
+            list: function () {
+                var base = String(votPrefs().targetLang || 'ru').toLowerCase().split('-')[0].split('_')[0];
+                var opts = GOOGLE_VOICES[base] || GOOGLE_VOICES.en;
+                return opts.map(function (o) {
+                    return { value: o.id, name: o.name, note: o.note };
+                });
+            },
+            isSet: function (v) {
+                var cur = resolveGoogleVoice(votPrefs().targetLang, votPrefs().googleVoice);
+                return cur === String(v);
+            },
+            choose: function (v) {
+                setVotPref({ googleVoice: String(v) });
+            }
+        }
+    };
 
     var accountItem: VotSettingItem = {
         label: vt('accountLabel'),
@@ -90,7 +134,10 @@ function buildItems(onRefresh: () => void): VotSettingItem[] {
                 ];
             },
             isSet: function (v) { return votPrefs().targetLang === String(v); },
-            choose: function (v) { setVotPref({ targetLang: String(v) }); }
+            choose: function (v) {
+                setVotPref({ targetLang: String(v) });
+                onRefresh();
+            }
         }
     };
 
@@ -109,7 +156,10 @@ function buildItems(onRefresh: () => void): VotSettingItem[] {
         }
     };
 
-    return [accountItem, liveItem, langItem, origVolItem];
+    if (provider === 'google') {
+        return [providerItem, googleVoiceItem, langItem, origVolItem];
+    }
+    return [providerItem, accountItem, liveItem, langItem, origVolItem];
 }
 
 export function votSettingsGroup(onRefresh: () => void): VotSettingsGroup {

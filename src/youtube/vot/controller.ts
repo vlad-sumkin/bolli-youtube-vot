@@ -1,7 +1,9 @@
 // Yandex VOT translation orchestrator with manual trigger, Russian skip, auto-pause wait, and instant cleanup.
 
 import { toast, hideToast, PROBLEM } from '../ui/toast.js';
-import { getValidOAuthToken, votPrefs } from './config.js';
+import { getValidOAuthToken, resolveGoogleVoice, votPrefs } from './config.js';
+import { GoogleVotPlayer } from './google.js';
+import { CaptionTrackRef } from './google-transcript.js';
 import { vt } from './i18n.js';
 import { VotAudioPlayer } from './player.js';
 import {
@@ -19,6 +21,7 @@ export interface VotPlayerContext {
     videoId: string;
     title: string;
     audioLang: string;
+    captions?: CaptionTrackRef[];
     audioUrl: string;
     audioSize: number;
     duration: number;
@@ -37,6 +40,7 @@ var POLL_DELAY_MS = 3500;
 var MAX_POLLS = 25;
 
 var audioPlayer = new VotAudioPlayer();
+var googlePlayer = new GoogleVotPlayer();
 var ctxProvider: (() => VotPlayerContext | null) | null = null;
 var active = false;
 var gen = 0;
@@ -86,6 +90,7 @@ function stopInternal(silentToast: boolean, hideAnyToast: boolean): void {
         duckTimer = 0;
     }
     audioPlayer.stop();
+    googlePlayer.stop();
     lastPlayedUrl = '';
     var wasActive = active;
     active = false;
@@ -358,7 +363,90 @@ export function votToggle(): void {
         pausedByVot = true;
     }
     showStatusToast(vt('statusRequesting'), true);
+    if (p.provider === 'google') {
+        startGoogleFlow(ctx, myGen, directLang);
+        return;
+    }
     pollLoop(videoId, myGen, 0, true, directLang, false);
+}
+
+function startGoogleFlow(ctx: VotPlayerContext, myGen: number, clientLang: string): void {
+    var p = votPrefs();
+    var targetLang = p.targetLang || 'ru';
+    var voice = resolveGoogleVoice(targetLang, p.googleVoice);
+    var videoId = ctx.videoId;
+    var stillValid = function (): VotPlayerContext | null {
+        if (!active || gen !== myGen) { return null; }
+        var c = ctxProvider ? ctxProvider() : null;
+        if (!c || !c.open || c.peek || c.videoId !== videoId) { return null; }
+        return c;
+    };
+    var duckPromise: Promise<HardwareVolumeResult> | null = null;
+    googlePlayer.start({
+        videoId: videoId,
+        captions: ctx.captions || [],
+        targetLang: targetLang,
+        audioLang: clientLang,
+        voice: voice,
+        video: ctx.video || null,
+        getPosition: function () {
+            var cur = ctxProvider ? ctxProvider() : null;
+            return cur ? cur.getPosition() : 0;
+        },
+        getRate: function () {
+            var cur = ctxProvider ? ctxProvider() : null;
+            return cur ? cur.getRate() : 1;
+        },
+        isPaused: function () {
+            var cur = ctxProvider ? ctxProvider() : null;
+            return !cur || cur.isPaused();
+        },
+        isBusy: function () {
+            var cur = ctxProvider ? ctxProvider() : null;
+            return !!(cur && cur.isBusy());
+        },
+        onStatus: function (stage) {
+            if (!stillValid()) { return; }
+            showStatusToast(stage === 'loading' ? vt('statusGoogleLoading') : vt('statusGoogleTranslating'), true);
+        },
+        onPlaybackStart: function () {
+            if (!active || gen !== myGen || hwDucked || ducked || Date.now() - lastHwDuckAt < 600) {
+                return;
+            }
+            var cur = ctxProvider ? ctxProvider() : null;
+            if (cur && cur.open && !cur.peek) {
+                applyDucking(cur, myGen);
+            }
+        }
+    }).then(function () {
+        var nowCtx = stillValid();
+        if (!nowCtx) {
+            if (active && gen === myGen) { stopInternal(true, true); }
+            return;
+        }
+        duckPromise = applyDucking(nowCtx, myGen);
+        return raceTimeout(duckPromise, 1200, { ok: false, applied: 0 }).then(function () {
+            var readyCtx = stillValid();
+            if (!readyCtx) {
+                if (active && gen === myGen) { stopInternal(true, true); }
+                return;
+            }
+            resumeIfPausedByVot(readyCtx);
+            var shortVoice = voice.split('-')[2] ? voice.split('-')[2].replace('Neural', '') : voice;
+            toast(vt('statusGooglePlaying', shortVoice), 'volume');
+        });
+    }, function (err) {
+        if (!active || gen !== myGen) { return; }
+        stopInternal(true, true);
+        if (err && err.message === 'aborted') { return; }
+        var cur = ctxProvider ? ctxProvider() : null;
+        if (!cur || !cur.open || cur.peek) { return; }
+        if (err && err.message === 'no_captions') {
+            toast(vt('statusGoogleNoCaptions'), 'volume', PROBLEM);
+        } else {
+            toast(vt('statusError', err && err.message ? String(err.message) : 'google'), 'volume', PROBLEM);
+        }
+    });
 }
 
 export function votLastUrl(): string {

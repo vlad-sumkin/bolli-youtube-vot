@@ -28,7 +28,7 @@
 | `src/youtube/ui/toast.ts` | Параметр `stay` в `toast()` и функция `hideToast()` |
 | `src/youtube/views/shortcuts.ts` | Действие `player('vot', ...)` в разделе «В плеере» и `go('playlists', ...)` («Плейлисты» из Библиотеки) |
 | `src/youtube/views/settings.ts` | `votSettingsGroup(votRefresh)` в разделе Add-ons и callback `votRefresh` |
-| `src/youtube/player/own-player.ts` | Методы `votContext()` и вызов `votOnVideoChange()` в `reset()` |
+| `src/youtube/player/own-player.ts` | Методы `votContext()` (включая `captions`) и вызов `votOnVideoChange()` в `reset()` |
 | `src/youtube/main.ts` | `setVotContextProvider`, `votWarmup`, `goTo` (`'vot'`), `YOUR_PAGES.playlists` (`FEplaylist_aggregation`), `pointerLayer`, `pressKey`, `staysPut` |
 
 ## Автоматическая синхронизация и обновления на ТВ

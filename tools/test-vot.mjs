@@ -265,7 +265,9 @@ const hookChecks = [
     ['src/youtube/ui/toast.ts', ['export function hideToast']],
     ['src/youtube/views/shortcuts.ts', ["player('vot'", "go('playlists'"]],
     ['src/youtube/views/settings.ts', ['votSettingsGroup']],
-    ['src/youtube/player/own-player.ts', ['votContext():', 'votOnVideoChange();']],
+    ['src/youtube/vot/settings.ts', ['providerItem', 'google']],
+    ['src/youtube/player/own-player.ts', ['votContext():', 'captions:', 'votOnVideoChange();']],
+    ['services/org.bolli.youtube.vot/service.js', ['edgeTts', 'translate.googleapis.com']],
     ['src/youtube/main.ts', ['setVotContextProvider', 'votWarmup', 'votToggle', 'getVotAuthLayer', 'handleVotAuthKey', "s.action === 'vot'", 'FEplaylist_aggregation']]
 ];
 for (const [relPath, needles] of hookChecks) {
@@ -304,4 +306,38 @@ try {
     fs.rmSync(manifestTmpDir, { recursive: true, force: true });
 }
 
-console.log('ALL UNIT CHECKS PASSED (UTF-8, Base64, HMAC, Protobuf golden vectors, MP3 frames, unity audio, service & volume ES5/filters, ES5 build outputs, upstream hook guard, update manifests)');
+// 13. Google VOT & Edge TTS checks
+const edgeSvc = require(path.join(ROOT, 'services/org.bolli.youtube.vot/service.js'));
+assert.equal(edgeSvc.isAllowedHost('translate.googleapis.com'), true, 'translate.googleapis.com must be allowlisted');
+const tok1 = edgeSvc.generateEdgeSecMsGec(1766232000000, '6A5AA1D4EAFF4E9FB37E23D68491D6F4');
+const tok2 = edgeSvc.generateEdgeSecMsGec(1766232100000, '6A5AA1D4EAFF4E9FB37E23D68491D6F4');
+const tok3 = edgeSvc.generateEdgeSecMsGec(1766232300000, '6A5AA1D4EAFF4E9FB37E23D68491D6F4');
+assert.match(tok1, /^[0-9A-F]{16}-[0-9A-F]{64}$/, 'Edge Sec-MS-GEC format mismatch');
+assert.equal(tok1, tok2, 'Edge Sec-MS-GEC must stay constant within 5-minute window');
+assert.notEqual(tok1, tok3, 'Edge Sec-MS-GEC must rotate on next 5-minute window');
+const ssml = edgeSvc.buildEdgeSsml('A < B & "C"', 'ru-RU-DmitryNeural', 'ru-RU');
+assert.ok(ssml.includes('A &lt; B &amp; &quot;C&quot;'), 'SSML must escape XML chars');
+assert.ok(ssml.includes("name='ru-RU-DmitryNeural'") && ssml.includes("xml:lang='ru-RU'"), 'SSML attributes missing');
+
+const gTrans = loadModule('vot/google-transcript.js');
+const sampleJson3 = JSON.stringify({
+    events: [
+        { tStartMs: 0, dDurationMs: 2500, segs: [{ utf8: 'Hello [music] world.' }] },
+        { tStartMs: 1000, dDurationMs: 100, aAppend: 1, segs: [{ utf8: '\n' }] },
+        { tStartMs: 2000, dDurationMs: 2200, segs: [{ utf8: 'How are\nyou?' }] },
+        { tStartMs: 4200, dDurationMs: 1000, segs: [{ utf8: '♪' }] }
+    ]
+});
+const merged = gTrans.parseJson3AndMerge(sampleJson3);
+assert.equal(merged.length, 2, 'Expected 2 merged caption sentences');
+assert.equal(merged[0].origText, 'Hello world.');
+assert.equal(merged[0].endSec, 2, 'Expected overlapping caption end clamped to next start');
+assert.equal(merged[1].origText, 'How are you?');
+const picked = gTrans.chooseCaptionTrack([
+    { url: 'https://www.youtube.com/api/timedtext?t=1', language: 'en', kind: 'asr' },
+    { url: 'https://www.youtube.com/api/timedtext?t=2', language: 'en', kind: 'own' },
+    { url: 'https://www.youtube.com/api/timedtext?t=3', language: 'ru', kind: 'translated' }
+], 'ru', 'en');
+assert.equal(picked?.url, 'https://www.youtube.com/api/timedtext?t=2', 'Should prefer own original track over asr/translated');
+
+console.log('ALL UNIT CHECKS PASSED (UTF-8, Base64, HMAC, Protobuf golden vectors, MP3 frames, unity audio, service & volume ES5/filters, ES5 build outputs, upstream hook guard, update manifests, Google VOT/Edge TTS)');
