@@ -186,6 +186,12 @@ var SOUND_CUT_MIN_S = 0.5;
 var REST_MS = 30;
 /** Answers in a row that only name another address are followed at once this many times; then as ones with nothing new */
 var REDIRECTS = 3;
+
+function stripRn(u: string): string {
+    return u.replace(/([?&])rn=[^&]*&?/g, function (_m: string, sep: string) {
+        return sep === '?' ? '?' : '&';
+    }).replace(/[?&]$/, '');
+}
 /** Answers in a row that bring a track nothing new before it gives up */
 var EMPTY_ANSWERS = 5;
 /** A track the server had nothing new for that often, with media ahead, is asked again once the playhead has moved
@@ -1419,6 +1425,9 @@ export class SabrEngine implements Engine {
         var parts = 0;
         var largest = 0;
         var failed = function (): void {
+            if (self.url !== self.sabr.url) {
+                self.url = self.sabr.url;
+            }
             if (gen === track.gen) {
                 track.ended();
                 self.retry(track);
@@ -1543,6 +1552,13 @@ export class SabrEngine implements Engine {
                         var a = reader.answer;
                         note('sabr nothing', (track.kind === PICTURE ? 'video' : 'audio') + ' answer of ' + bytes + ' B: wait ' + a.backoffMs + ' ms' + (a.redirect ? ', another address' : '') +
                             (a.protection ? ', protection ' + a.protection : '') + (a.error ? ', error ' + a.error : '') + (a.reload ? ', reload' : ''));
+                    }
+                    var finalUrl = xhr.responseURL;
+                    if (finalUrl && /^https?:\/\/[^/]+\.googlevideo\.com\/[^?]*\?/i.test(finalUrl)) {
+                        var cleanUrl = stripRn(finalUrl);
+                        if (cleanUrl && cleanUrl !== onNetwork(self.url)) {
+                            self.url = cleanUrl;
+                        }
                     }
                     self.answered(track, reader.answer, taken);
                 };
@@ -1696,6 +1712,9 @@ export class SabrEngine implements Engine {
                 var lost = function (stalled: boolean): void {
                     if (track.xhr !== xhr) {
                         return;
+                    }
+                    if (self.url !== self.sabr.url) {
+                        self.url = self.sabr.url;
                     }
                     if (gen === track.gen && networkFailed(url, stalled)) {
                         track.ended();

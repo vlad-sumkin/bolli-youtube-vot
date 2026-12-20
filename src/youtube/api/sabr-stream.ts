@@ -32,6 +32,7 @@ export interface StreamReads {
 /** The request as the engine uses it: an XMLHttpRequest's events and fields, and take() */
 export interface StreamRequest {
     status: number;
+    responseURL: string;
     timeout: number;
     reads: StreamReads;
     /** (a test on a TV) Its worker is used again whatever it read (FRESH_BYTES) */
@@ -190,7 +191,7 @@ var SCRIPT = [
     '      mine.read = to;',
     '      mine.due = to < m.early ? 0 : to < m.first ? Math.min(m.first, Math.max(2 * to, m.first >> 2)) : to + Math.min(m.most, to);',
     '      mine.told = now;',
-    '      postMessage({ n: n, status: x.status, bytes: b.buffer, loaded: to, after: now - mine.sent }, [b.buffer]);',
+    '      postMessage({ n: n, status: x.status, bytes: b.buffer, loaded: to, after: now - mine.sent, url: x.responseURL || "" }, [b.buffer]);',
     '    }',
     '  };',
     // (a warm request an engine refuses outright, its address a blob's: over, as one that failed; uncaught, the
@@ -205,14 +206,14 @@ var SCRIPT = [
     '    if (ok() && m.whole) {',
     '      var got = x.response || new ArrayBuffer(0), parts;',
     '      try { parts = split(got); } catch (e) { parts = [got]; }',
-    '      var all = { n: n, status: x.status, parts: parts, loaded: got.byteLength, after: Date.now() - mine.sent, done: true };',
+    '      var all = { n: n, status: x.status, parts: parts, loaded: got.byteLength, after: Date.now() - mine.sent, done: true, url: x.responseURL || "" };',
     '      over();',
     '      try { postMessage(all, parts[0] === got ? parts : [got].concat(parts)); } catch (e) { postMessage(all, parts); }',
     '      return;',
     '    }',
     '    if (ok()) { mine.look(true); }',
     '    over();',
-    '    postMessage({ n: n, status: x.status, done: true });',
+    '    postMessage({ n: n, status: x.status, done: true, url: x.responseURL || "" });',
     '  };',
     '  x.onerror = function () { if (s === mine) { over(); postMessage({ n: n, failed: "error" }); } };',
     '  x.ontimeout = function () { if (s === mine) { over(); postMessage({ n: n, failed: "timeout" }); } };',
@@ -226,6 +227,7 @@ var SCRIPT = [
 interface Reply {
     n: number;
     status?: number;
+    url?: string;
     bytes?: ArrayBuffer;
     /** (whole) The answer's parts, at its end */
     parts?: ArrayBuffer[];
@@ -299,6 +301,7 @@ function end(worker: Worker): void {
 
 class Request implements StreamRequest {
     status = 0;
+    responseURL = '';
     timeout = 0;
     reads: StreamReads = { early: 0, first: 0, most: 0 };
     keep = false;
@@ -393,6 +396,9 @@ class Request implements StreamRequest {
             return;
         }
         this.status = m.status || this.status;
+        if (m.url) {
+            this.responseURL = m.url;
+        }
         // (a whole answer's parts: not counted for FRESH_BYTES, nothing of them kept in the worker as text)
         for (var i = 0; m.parts && i < m.parts.length; i++) {
             this.chunks.push(new Uint8Array(m.parts[i]));

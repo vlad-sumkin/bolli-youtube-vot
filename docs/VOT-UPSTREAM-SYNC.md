@@ -14,7 +14,7 @@
 | `tools/package-ipk.py`, `tools/test-vot.mjs`, `tools/sync-upstream.sh`, `tools/generate-update-manifests.py` | Сборка `.ipk`, автотесты, скрипт синхронизации, генератор манифестов обновлений |
 | `.github/workflows/auto-sync-release.yml` | Автосинхронизация с upstream, сборка `.ipk`, публикация релизов и ветки `updates` |
 
-### 2. Точечные хуки в файлах upstream (12 файлов)
+### 2. Точечные хуки в файлах upstream (15 файлов)
 
 | Файл | Что добавлено и что сохранять |
 | --- | --- |
@@ -30,6 +30,9 @@
 | `src/youtube/views/settings.ts` | `votSettingsGroup(votRefresh)` в разделе Add-ons и callback `votRefresh` |
 | `src/youtube/player/own-player.ts` | Методы `votContext()` (включая `captions`) и вызов `votOnVideoChange()` в `reset()` |
 | `src/youtube/main.ts` | `setVotContextProvider`, `votWarmup`, `goTo` (`'vot'`), `YOUR_PAGES.playlists` (`FEplaylist_aggregation`), `pointerLayer`, `pressKey`, `staysPut` |
+| `src/youtube/player/dash.ts` | Липкий кэш финального `xhr.responseURL` после HTTP `302` (`REDIRECT_MAX = 24`, `REDIRECT_TTL_MS = 10 мин`, `stripRange`, сброс при ошибках/таймауте/не-`2xx`) |
+| `src/youtube/api/sabr-stream.ts` | Проброс `responseURL` из воркера (`mine.look`, `m.whole`, потоковый `onload`) в `StreamRequest` |
+| `src/youtube/player/sabr-engine.ts` | Очистка `rn=`, сохранение финального `xhr.responseURL` перед `answered()` (protobuf `a.redirect` приоритетнее) и сброс к `self.sabr.url` при `failed()` / `lost()` |
 
 ## Автоматическая синхронизация и обновления на ТВ
 

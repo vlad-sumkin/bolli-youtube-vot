@@ -138,6 +138,39 @@ export function segmentAt(segments: Segment[], t: number): number {
     return segments.length;
 }
 
+var redirects: { [used: string]: { url: string; at: number } } = {};
+var REDIRECT_MAX = 24;
+var REDIRECT_TTL_MS = 10 * 60 * 1000;
+
+function stripRange(u: string): string {
+    return u.replace(/([?&])range=[^&]*&?/g, function (_m: string, sep: string) {
+        return sep === '?' ? '?' : '&';
+    }).replace(/[?&]$/, '');
+}
+
+function rememberRedirect(used: string, finalUrl: string): void {
+    if (!/^https?:\/\/[^/]+\.googlevideo\.com\/[^?]*\?/i.test(finalUrl)) {
+        return;
+    }
+    var clean = stripRange(finalUrl);
+    if (!clean || clean === used) {
+        return;
+    }
+    if (!(used in redirects)) {
+        var keys = Object.keys(redirects);
+        if (keys.length >= REDIRECT_MAX) {
+            var oldest = keys[0];
+            for (var i = 1; i < keys.length; i++) {
+                if (redirects[keys[i]].at < redirects[oldest].at) {
+                    oldest = keys[i];
+                }
+            }
+            delete redirects[oldest];
+        }
+    }
+    redirects[used] = { url: clean, at: Date.now() };
+}
+
 /** Bytes from..to of url, from its network that has not failed lately (onNetwork); a failure rejects with the HTTP
  * status (0: no answer or aborted, 'timeout'), or 'moved' when no answer or no data came and the video's next network
  * is left for the next request. t: where in the video the bytes begin (s; none: the head), for a test's refusal past
@@ -145,24 +178,37 @@ export function segmentAt(segments: Segment[], t: number): number {
 function fetchBytes(url: string, from: number, to: number, t?: number): { xhr: XMLHttpRequest; done: Promise<ArrayBuffer> } {
     var xhr = fakedRequest() || (t === undefined ? null : fakedCut(t)) || new XMLHttpRequest();
     var used = onNetwork(url);
+    var entry = redirects[used];
+    var cached = entry && Date.now() - entry.at < REDIRECT_TTL_MS ? entry.url : '';
+    var target = cached || used;
+    var dropRedirect = function (): void {
+        if (cached) {
+            delete redirects[used];
+        }
+    };
     var done = new Promise<ArrayBuffer>(function (resolve, reject) {
         // Range as a URL parameter, as YouTube's player does: no Range header, so no CORS preflight
-        xhr.open('GET', used + '&range=' + from + '-' + to, true);
+        xhr.open('GET', target + '&range=' + from + '-' + to, true);
         xhr.responseType = 'arraybuffer';
         xhr.timeout = TIMEOUT_MS;
         xhr.onload = function () {
             if (xhr.status >= 200 && xhr.status < 300) {
+                if (xhr.responseURL) {
+                    rememberRedirect(used, xhr.responseURL);
+                }
                 resolve(xhr.response as ArrayBuffer);
             } else {
+                dropRedirect();
                 reject(xhr.status);
             }
         };
-        onLost(xhr, used, function () { reject('moved'); }, function () { reject(0); }, true);
+        onLost(xhr, used, function () { dropRedirect(); reject('moved'); }, function () { dropRedirect(); reject(0); }, true);
         // (a stalled one rejects before its abort)
         xhr.onabort = function () {
             reject(0);
         };
         xhr.ontimeout = function () {
+            dropRedirect();
             reject('timeout');
         };
         xhr.send();
