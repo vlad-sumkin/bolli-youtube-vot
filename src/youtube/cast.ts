@@ -122,7 +122,7 @@ export class Cast {
     }
 
     /** The app was launched or relaunched with params: a cast's pairing code joins the phone */
-    launched(params: { contentTarget?: unknown; target?: unknown } | null): void {
+    launched(params: { contentTarget?: unknown; target?: unknown; contentId?: unknown } | null): void {
         var target = String(params && (params.contentTarget || params.target) || '');
         var q = query(target.slice(target.indexOf('?') + 1));
         // Accept only a local DIAL address: the lounge token is posted there
@@ -608,10 +608,33 @@ export class Cast {
     }
 }
 
+/** Parses a video id (`v=...`) or search query (`q=...`) from webOS launchParams */
+export function parseDeepLink(params: { contentTarget?: unknown; target?: unknown; contentId?: unknown } | null): { videoId?: string; query?: string } | null {
+    if (!params) {
+        return null;
+    }
+    var raw = String(params.contentTarget || params.target || params.contentId || '').trim();
+    if (!raw) {
+        return null;
+    }
+    var qs = raw.indexOf('?') >= 0 ? raw.slice(raw.indexOf('?') + 1) : raw;
+    var q = query(qs);
+    if (q.v && /^[A-Za-z0-9_-]{11}$/.test(q.v)) {
+        return { videoId: q.v };
+    }
+    if (q.q && q.q.trim()) {
+        return { query: q.q.trim() };
+    }
+    if (/^[A-Za-z0-9_-]{11}$/.test(raw)) {
+        return { videoId: raw };
+    }
+    return null;
+}
+
 /** The launch parameters: a relaunch's (given), else the initial launch's (webOS keeps them as JSON) */
-export function launchParams(given: unknown): { contentTarget?: unknown; target?: unknown } | null {
+export function launchParams(given: unknown): { contentTarget?: unknown; target?: unknown; contentId?: unknown } | null {
     if (given && typeof given === 'object') {
-        return given as { contentTarget?: unknown };
+        return given as { contentTarget?: unknown; target?: unknown; contentId?: unknown };
     }
     var w = window as unknown as { PalmSystem?: { launchParams?: string }; launchParams?: string };
     try {

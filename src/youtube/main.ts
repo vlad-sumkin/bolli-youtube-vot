@@ -70,7 +70,7 @@ import './ui/themes/youtube.js';
 import { AccountsView } from './views/accounts.js';
 import { SignInView } from './views/signin.js';
 import { Rail, RailEntry, RailItem } from './views/rail.js';
-import { Cast, launchParams } from './cast.js';
+import { Cast, launchParams, parseDeepLink } from './cast.js';
 import { SearchView } from './views/search.js';
 import { debugHooks } from './debug.js';
 import { ChannelView, KnownChannel } from './views/channel.js';
@@ -3397,7 +3397,30 @@ function fromOutside(): void {
     }
     preview.stop();
 }
-cast.launched(launchParams(null));
+var startQuery = '';
+function applyDeepLink(params: { contentTarget?: unknown; target?: unknown; contentId?: unknown } | null, cold: boolean): void {
+    cast.launched(params);
+    var link = parseDeepLink(params);
+    if (!link) {
+        return;
+    }
+    if (link.videoId) {
+        screenWake();
+        fromOutside();
+        tv.stop();
+        own.play(link.videoId, '', '', 0);
+    } else if (link.query) {
+        if (cold) {
+            startQuery = link.query;
+        } else {
+            screenWake();
+            fromOutside();
+            switchSection('search', false, true);
+            (sections.search as SearchView).searchFor(link.query);
+        }
+    }
+}
+applyDeepLink(launchParams(null), true);
 // A card or a row's name on the TV's home screen opened the app (Android). At its start: a card's video plays at once;
 // a row's section is shown in the start page's place, a row's page over the start page, once the app is set up (below:
 // before it there is no screen to leave nor to go to). Brought back to the front: the shell calls bolliHomeLink
@@ -3408,7 +3431,7 @@ if (startLink && !startRow) {
 }
 (window as unknown as { bolliHomeLink: () => void }).bolliHomeLink = openHomeLink;
 document.addEventListener('webOSRelaunch', function (e) {
-    cast.launched(launchParams((e as CustomEvent).detail));
+    applyDeepLink(launchParams((e as CustomEvent).detail), false);
 });
 // Keep LG's screensaver away while a video plays (not one that stands: paused, given up on, at its end), and while
 // the screen is off (Screen off: the sound plays on, or the black is wanted as it is)
@@ -3639,6 +3662,10 @@ knowAccount();
 updateMenu();
 if (startRow && !rowSection(startRow)) {
     openHomeRow(startRow);
+} else if (startQuery) {
+    switchSection('search', false, true);
+    (sections.search as SearchView).searchFor(startQuery);
+    startQuery = '';
 }
 // The rest of the app's script, where it came as two (core/rest.ts): read once this first screen is in view
 readRest();

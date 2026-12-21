@@ -574,6 +574,11 @@ export class SearchView implements View {
         }, wait) as unknown as number;
     }
 
+    /** Opens search results directly for an external deep link (e.g. from a TV launcher) */
+    searchFor(text: string): void {
+        this.submit(text);
+    }
+
     /** Shows term's results (kept among the recent searches) and focuses them once loaded */
     private submit(text: string): void {
         var term = text.trim();
