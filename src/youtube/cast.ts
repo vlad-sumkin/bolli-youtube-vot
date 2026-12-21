@@ -636,6 +636,14 @@ export function launchParams(given: unknown): { contentTarget?: unknown; target?
     if (given && typeof given === 'object') {
         return given as { contentTarget?: unknown; target?: unknown; contentId?: unknown };
     }
+    if (typeof given === 'string' && given.trim()) {
+        try {
+            var parsed = JSON.parse(given);
+            if (parsed && typeof parsed === 'object') {
+                return parsed as { contentTarget?: unknown; target?: unknown; contentId?: unknown };
+            }
+        } catch (e) {}
+    }
     var w = window as unknown as { PalmSystem?: { launchParams?: string }; launchParams?: string };
     try {
         return JSON.parse((w.PalmSystem && w.PalmSystem.launchParams) || w.launchParams || 'null');

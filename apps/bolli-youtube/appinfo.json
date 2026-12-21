@@ -11,6 +11,7 @@
     "extraLargeIcon": "icon-yt-192.png",
     "iconColor": "#ffffff",
     "disableBackHistoryAPI": true,
+    "handlesRelaunch": true,
     "dialAppName": "youtube",
     "mediaExtension": {
         "mse": {
