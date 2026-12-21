@@ -1542,7 +1542,12 @@ export var LOOKS: Look[] = [
             font: 'space', icons: 'glass', railIcons: 'elements', logo: 'mission', startSign: 'mission' } },
     { id: 'paper', name: 'Paper', note: tr('warm paper and dark ink, in letters made to read easily'),
         parts: { background: '#f5efe4', sidebar: '#ece3d3', highlight: '#c2410c', text: '#2b2118', inputs: '#e5d9c4', buttons: '#d9c9ad', font: 'atkinson', icons: 'outline', railIcons: 'soft',
-            logo: 'paper', startSign: 'paper' } }
+            logo: 'paper', startSign: 'paper' } },
+    // (Matrix dark palette: matte charcoal-forest #171b17, sidebar #0a0e0a, surfaces #212621, light mint highlight #d1fadf, soft mint text/progress #b3ecbf)
+    { id: 'matrix', name: 'Matrix', note: tr('matte dark green graphite, soft mint text and light highlights'),
+        parts: { background: '#171b17', sidebar: '#0a0e0a', highlight: '#d1fadf', text: '#b3ecbf', inputs: '#212621', buttons: '#212621',
+            sidebarText: 'on', progressBar: '#b3ecbf', progressLoaded: 'progress', playerPanels: '#171b17',
+            font: 'geist', icons: 'outline', startSign: 'youtube', signColour: '#b3ecbf' } }
 ];
 
 /** Looks kept but off for now (not offered in Theme or Who's watching; one chosen falls back as an unknown look does):

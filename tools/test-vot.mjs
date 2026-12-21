@@ -268,7 +268,9 @@ const hookChecks = [
     ['src/youtube/vot/settings.ts', ['providerItem', 'google']],
     ['src/youtube/player/own-player.ts', ['votContext():', 'captions:', 'votOnVideoChange();']],
     ['services/org.bolli.youtube.vot/service.js', ['edgeTts', 'translate.googleapis.com']],
-    ['src/youtube/main.ts', ['setVotContextProvider', 'votWarmup', 'votToggle', 'getVotAuthLayer', 'handleVotAuthKey', "s.action === 'vot'", 'FEplaylist_aggregation']]
+    ['src/youtube/main.ts', ['setVotContextProvider', 'votWarmup', 'votToggle', 'getVotAuthLayer', 'handleVotAuthKey', "s.action === 'vot'", 'FEplaylist_aggregation']],
+    ['src/youtube/ui/theme.ts', ["id: 'matrix'", "name: 'Matrix'", '#171b17', '#0a0e0a', '#d1fadf', '#b3ecbf']],
+    ['apps/bolli-youtube/lang/ru.json', ['матовый тёмно-зелёный графит']]
 ];
 for (const [relPath, needles] of hookChecks) {
     const content = fs.readFileSync(path.join(ROOT, relPath), 'utf8');

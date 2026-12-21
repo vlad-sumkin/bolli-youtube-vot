@@ -1361,5 +1361,6 @@
   "The update did not go through. OK tries again": "Обновление не удалось. Нажмите OK, чтобы повторить попытку",
   "The update did not go through. Settings › About › Update tries again.": "Обновление не удалось. Повторите попытку в разделе Настройки › Информация › Обновление.",
   "Could not look for a newer version. OK tries again": "Не удалось выполнить поиск более новой версии. Нажмите OK, чтобы повторить попытку",
-  "This is the latest version": "Это последняя версия"
+  "This is the latest version": "Это последняя версия",
+  "matte dark green graphite, soft mint text and light highlights": "матовый тёмно-зелёный графит, мягкий мятный текст и светлое выделение"
 }
