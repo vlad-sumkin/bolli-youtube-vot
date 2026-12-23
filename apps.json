@@ -17,16 +17,16 @@
       "manifest": {
         "id": "org.bolli.youtube",
         "title": "Bolli YouTube VOT",
-        "version": "0.1.405",
+        "version": "0.1.406",
         "type": "web",
         "appDescription": "Fast YouTube client for LG webOS TVs with Yandex Voice-Over Translation (VOT), Yandex OAuth live voices, ad block, and SponsorBlock.",
         "iconUri": "https://raw.githubusercontent.com/vlad-sumkin/bolli-youtube-vot/main/apps/bolli-youtube/icon-yt-130.png",
         "sourceUrl": "https://github.com/vlad-sumkin/bolli-youtube-vot",
         "rootRequired": false,
-        "ipkUrl": "https://github.com/vlad-sumkin/bolli-youtube-vot/releases/download/v0.1.405-vot/org.bolli.youtube_0.1.405_all.ipk",
-        "ipkSize": 5177954,
+        "ipkUrl": "https://github.com/vlad-sumkin/bolli-youtube-vot/releases/download/v0.1.406-vot/org.bolli.youtube_0.1.406_all.ipk",
+        "ipkSize": 5177944,
         "ipkHash": {
-          "sha256": "6f7691f76769481d97adcffd2af1ba69f7a509c60d7b48b56cef4d1ef3e2cf66"
+          "sha256": "ae8ea498f2265d9ac340061721b84d6ef38e0003c365bb1772f4f5cc74d9e585"
         }
       }
     }
