@@ -3431,6 +3431,11 @@ if (startLink && !startRow) {
 }
 (window as unknown as { bolliHomeLink: () => void }).bolliHomeLink = openHomeLink;
 document.addEventListener('webOSRelaunch', function (e) {
+    // webOS with handlesRelaunch: true leaves the card behind Home until activated explicitly
+    var w = window as unknown as { PalmSystem?: { activate?: () => void } };
+    if (w.PalmSystem && w.PalmSystem.activate) {
+        w.PalmSystem.activate();
+    }
     applyDeepLink(launchParams((e as CustomEvent).detail), false);
 });
 // Keep LG's screensaver away while a video plays (not one that stands: paused, given up on, at its end), and while
