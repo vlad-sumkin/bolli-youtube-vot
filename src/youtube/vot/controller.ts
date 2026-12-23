@@ -39,8 +39,22 @@ export interface VotPlayerContext {
 var POLL_DELAY_MS = 3500;
 var MAX_POLLS = 25;
 
-var audioPlayer = new VotAudioPlayer();
-var googlePlayer = new GoogleVotPlayer();
+var audioPlayer: VotAudioPlayer | null = null;
+var googlePlayer: GoogleVotPlayer | null = null;
+
+function getAudioPlayer(): VotAudioPlayer {
+    if (!audioPlayer) {
+        audioPlayer = new VotAudioPlayer();
+    }
+    return audioPlayer;
+}
+
+function getGooglePlayer(): GoogleVotPlayer {
+    if (!googlePlayer) {
+        googlePlayer = new GoogleVotPlayer();
+    }
+    return googlePlayer;
+}
 var ctxProvider: (() => VotPlayerContext | null) | null = null;
 var active = false;
 var gen = 0;
@@ -89,8 +103,8 @@ function stopInternal(silentToast: boolean, hideAnyToast: boolean): void {
         clearTimeout(duckTimer);
         duckTimer = 0;
     }
-    audioPlayer.stop();
-    googlePlayer.stop();
+    if (audioPlayer) { audioPlayer.stop(); }
+    if (googlePlayer) { googlePlayer.stop(); }
     lastPlayedUrl = '';
     var wasActive = active;
     active = false;
@@ -235,7 +249,7 @@ function pollLoop(videoId: string, myGen: number, attempt: number, firstReq: boo
             showStatusToast(vt('statusLoadingAudio'), true);
             lastPlayedUrl = res.url;
             var duckPromise = applyDucking(nowCtx, myGen);
-            audioPlayer.loadAndStart(res.url, res.duration > 0 ? res.duration : nowCtx.duration, {
+            getAudioPlayer().loadAndStart(res.url, res.duration > 0 ? res.duration : nowCtx.duration, {
                 video: nowCtx.video || null,
                 getPosition: function () {
                     var cur = ctxProvider ? ctxProvider() : null;
@@ -382,7 +396,7 @@ function startGoogleFlow(ctx: VotPlayerContext, myGen: number, clientLang: strin
         return c;
     };
     var duckPromise: Promise<HardwareVolumeResult> | null = null;
-    googlePlayer.start({
+    getGooglePlayer().start({
         videoId: videoId,
         captions: ctx.captions || [],
         targetLang: targetLang,
