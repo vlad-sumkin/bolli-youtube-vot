@@ -17,7 +17,7 @@ export var STATUS_SESSION_REQUIRED = 7;
 
 var CACHE_TTL_MS = 30 * 60 * 1000;
 var DEFAULT_DURATION = 310;
-var HMAC_KEY_BYTES = utf8Bytes('bt8xH3VOlb4mqf0nqAibnDOoiPlXsisf');
+var hmacKeyBytes: Uint8Array | null = null;
 
 export interface VotSession {
     uuid: string;
@@ -68,8 +68,11 @@ var translationCache: { [key: string]: { data: TranslateResult; ts: number } } =
 var cacheOrder: string[] = [];
 
 export function hmacHex(data: Uint8Array | string): string {
+    if (!hmacKeyBytes) {
+        hmacKeyBytes = utf8Bytes('bt8xH3VOlb4mqf0nqAibnDOoiPlXsisf');
+    }
     var bytes = typeof data === 'string' ? utf8Bytes(data) : data;
-    return hmacSha256Hex(HMAC_KEY_BYTES, bytes);
+    return hmacSha256Hex(hmacKeyBytes, bytes);
 }
 
 export function normalizeLangCode(code: string): string {
