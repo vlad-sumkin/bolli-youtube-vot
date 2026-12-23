@@ -148,7 +148,7 @@ takesPointer(menu.el, function (target, under) {
 var tv = new TvApp(document.body);
 mark('tv app');
 var own = new OwnPlayer(document.body);
-setVotContextProvider(function () { return own.votContext(); });
+var votCtxReady = false;
 setTimeout(votWarmup, 2500);
 mark('player');
 /** A video tile's menu (OK held) */
@@ -2705,6 +2705,10 @@ function goTo(s: Shortcut): void {
     if (s.action === 'screenOff') {
         screenOff();
     } else if (s.action === 'vot') {
+        if (!votCtxReady) {
+            votCtxReady = true;
+            setVotContextProvider(function () { return own.votContext(); });
+        }
         votToggle();
     } else if (s.action === 'subscribe') {
         subscribeShortcut();
@@ -3399,7 +3403,9 @@ function fromOutside(): void {
 }
 var startQuery = '';
 function applyDeepLink(params: { contentTarget?: unknown; target?: unknown; contentId?: unknown } | null, cold: boolean): void {
-    cast.launched(params);
+    if (!cold) {
+        cast.launched(params);
+    }
     var link = parseDeepLink(params);
     if (!link) {
         return;
@@ -3420,7 +3426,11 @@ function applyDeepLink(params: { contentTarget?: unknown; target?: unknown; cont
         }
     }
 }
-applyDeepLink(launchParams(null), true);
+var initParams = launchParams(null);
+cast.launched(initParams);
+if (initParams && (initParams.contentTarget || initParams.target || initParams.contentId)) {
+    applyDeepLink(initParams, true);
+}
 // A card or a row's name on the TV's home screen opened the app (Android). At its start: a card's video plays at once;
 // a row's section is shown in the start page's place, a row's page over the start page, once the app is set up (below:
 // before it there is no screen to leave nor to go to). Brought back to the front: the shell calls bolliHomeLink
