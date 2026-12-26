@@ -24,9 +24,9 @@
         "sourceUrl": "https://github.com/vlad-sumkin/bolli-youtube-vot",
         "rootRequired": false,
         "ipkUrl": "https://github.com/vlad-sumkin/bolli-youtube-vot/releases/download/v0.1.408-vot/org.bolli.youtube_0.1.408_all.ipk",
-        "ipkSize": 5177982,
+        "ipkSize": 5580158,
         "ipkHash": {
-          "sha256": "2d22060926b55fa7855c1cbf1feb3e71d667f77ff7f3f4dc7208fb6799021b22"
+          "sha256": "e453ae041be645ce210c05824fa103fb59f12637fd512d4900ee5deb9f3f6554"
         }
       }
     }
