@@ -14,11 +14,9 @@
 // it as well): such a start lets the pipeline go and puts a new MediaKeys on the video (freshKeys); sessions are kept
 // by the MediaKeys they were made on. What fails is noted in the play log (the Error log shows it around the player's
 // own line for the failure: 'protection', YouTube's player offered). The certificate's answer is kept for the run
-// (certificates): later sessions are handed it without asking. A browser whose standard interface grants no key
-// system, or has none, plays by the older prefixed one where it has it (api/key-system.ts, Drm.prefixed: Chrome 38's,
-// on the video itself, its sessions those of the video's current media: prefixedSession); no session made ahead there.
+// (certificates): later sessions are handed it without asking.
 
-import { keySystemAnswers, keySystemOf, prefixedHere, standardHere, takeAccess } from '../api/key-system.js';
+import { keySystemAnswers, keySystemOf, standardHere, takeAccess } from '../api/key-system.js';
 import { base64, base64Bytes } from '../api/sabr.js';
 import { Drm } from '../api/streams.js';
 import { innertube, newCpn } from '../api/youtube.js';
@@ -57,12 +55,10 @@ export function mediaKeys(system?: string): Promise<any> {
     return made[name];
 }
 
-
 /** The Error log's line on copy-protected videos: whether this TV's browser has the standard key system interface
- * and what each key system answered there (api/key-system.ts), and whether it has the older prefixed one */
+ * and what each key system answered there (api/key-system.ts) */
 export function keysState(): string {
-    return 'copy-protected videos: the standard key system interface ' + (standardHere() ? 'here (' + keySystemAnswers() + ')' : 'not here') +
-        ' · the old prefixed one ' + (prefixedHere() ? 'here (' + keySystemAnswers(true) + ')' : 'not here');
+    return 'copy-protected videos: the standard key system interface ' + (standardHere() ? 'here (' + keySystemAnswers() + ')' : 'not here');
 }
 
 /** The keys put on video (once: the element keeps them). An element whose kept pipeline does not take them has the
@@ -236,9 +232,8 @@ export function playReadyRequest(message: Uint8Array): string {
  * nobody); a key status ending playback still comes.
  * failed: told of a key status that ends playback; hdr: the picture playing is in HDR (its licence asked so) */
 export function keySession(keys: any, drm: Drm, type: string, data: Uint8Array, failed: ((why: string) => void) | null, ahead?: boolean, hdr?: boolean): Promise<void> {
-    // (the prefixed interface's sessions are the video's media's: one of another media is not taken back; one licensed
-    // for SDR is not taken for a picture in HDR, nor the other way)
-    var key = type + ':' + base64(data) + (hdr ? ' hdr' : '') + (keys.prefixed ? ' ' + keys.video.src : '');
+    // (one licensed for SDR is not taken for a picture in HDR, nor the other way)
+    var key = type + ':' + base64(data) + (hdr ? ' hdr' : '');
     var had = held.filter(function (h) { return h.keys === keys && h.id === drm.id && h.key === key; })[0];
     if (had) {
         if (!ahead) {
@@ -369,173 +364,6 @@ function drop(h: Held): void {
         // (closed already)
         return;
     }
-}
-
-/** The prefixed interface's stand-ins for MediaKeys, by key system (the player has one video) */
-var prefixedMade: { [system: string]: any } = {};
-
-/** The prefixed interface's stand-in for MediaKeys of drm's key system (Drm.prefixed), its sessions made on video: at
- * once, as nothing is put on the video before its media (the engine opens its pipeline in the same step, as the other
- * engines do, so a Play the player asks right after the start reaches the new media: seen 2026-12-06 on the 2017 LG, a
- * pipeline opened a moment after the Play left the video paused with its picture decoded) */
-export function prefixedKeysOn(video: HTMLVideoElement, drm: Drm): any {
-    var id = keySystemOf(drm.system).id;
-    hearPrefixed(video);
-    var keys = prefixedMade[id] = prefixedMade[id] || {
-        prefixed: id,
-        video: video,
-        createSession: function () {
-            return prefixedSession(video, id);
-        }
-    };
-    return keys;
-}
-
-/** The prefixed interface's sessions on each video, those whose first message has not come yet first in the order made
- * (the request a video asks has no session id until then: the one made first is answered first). A session id holds
- * only within the video's media it was made on: each new media numbers its sessions anew (seen 2026-12-06 on the 2017
- * LG: a closed session of the media before cancelled the new media's session of the same number, its picture stopped
- * with key error 1) */
-interface Prefixed {
-    sid: string;
-    /** The video's media it was asked on (its address): a message of another media is not its */
-    src: string;
-    data: Uint8Array | null;
-    /** keySession's listeners ('message', 'keystatuseschange'), and the steps waiting for the video's answer */
-    on: { [event: string]: (e: any) => void };
-    requested: ((e?: any) => void)[] | null;
-    added: ((e?: any) => void)[] | null;
-    keyStatuses: { forEach: (fn: (status: string) => void) => void };
-}
-
-/** A key session by the prefixed interface, with what keySession uses of a standard one: its request asked of the
- * video (webkitGenerateKeyRequest; settled by its first message or the video's key error), each licence handed to it
- * (webkitAddKey; settled by the key added, its next message or a key error), closed by webkitCancelKeyRequest. A key
- * error once its licence is in comes as a key status that ends playback */
-function prefixedSession(video: any, system: string): any {
-    var s: Prefixed = { sid: '', src: '', data: null, on: {}, requested: null, added: null, keyStatuses: { forEach: function () { return undefined; } } };
-    var list: Prefixed[] = video.bolliSessions;
-    return {
-        addEventListener: function (event: string, fn: (e: any) => void) {
-            s.on[event] = fn;
-        },
-        get keyStatuses() {
-            return s.keyStatuses;
-        },
-        generateRequest: function (type: string, data: Uint8Array): Promise<void> {
-            return new Promise<void>(function (ok, fail) {
-                s.data = data;
-                s.src = video.src;
-                s.requested = [ok, fail];
-                list.push(s);
-                video.webkitGenerateKeyRequest(system, data);
-            }).then(null, function (e: unknown) {
-                forget(list, s);
-                throw e;
-            });
-        },
-        update: function (licence: ArrayBuffer): Promise<void> {
-            return new Promise<void>(function (ok, fail) {
-                // (one answered before and still waiting: taken as done, not left hanging)
-                if (s.added) {
-                    s.added[0]();
-                }
-                s.added = [ok, fail];
-                video.webkitAddKey(system, new Uint8Array(licence), s.data, s.sid);
-            });
-        },
-        close: function (): Promise<void> {
-            forget(list, s);
-            // (one of a media gone went with it: its number may be another session's now)
-            if (s.sid && s.src === video.src) {
-                try {
-                    video.webkitCancelKeyRequest(system, s.sid);
-                } catch (e) {
-                    // (closed already by the key system)
-                    return Promise.resolve();
-                }
-            }
-            return Promise.resolve();
-        }
-    };
-}
-
-function forget(list: Prefixed[], s: Prefixed): void {
-    var i = list.indexOf(s);
-    if (i >= 0) {
-        list.splice(i, 1);
-    }
-}
-
-/** The video's prefixed key events heard (once), each handed to its session (prefixedSession) */
-function hearPrefixed(video: HTMLVideoElement): void {
-    var v = video as any;
-    if (v.bolliSessions) {
-        return;
-    }
-    var list: Prefixed[] = v.bolliSessions = [];
-    // (the ids the video's media has given: an event for one no longer listed is a closed session's, not the next's)
-    var seen = { src: '', ids: [] as string[] };
-    // (the session an event is for, of the video's media: by its id, else, for an id not given before, the first made
-    // whose first message has not come)
-    var sessionOf = function (e: any): Prefixed | undefined {
-        if (seen.src !== video.src) {
-            seen.src = video.src;
-            seen.ids = [];
-        }
-        var mine = list.filter(function (s) { return s.src === video.src; });
-        var s = mine.filter(function (one) { return !!e.sessionId && one.sid === e.sessionId; })[0];
-        if (s || e.sessionId && seen.ids.indexOf(e.sessionId) >= 0) {
-            return s;
-        }
-        s = mine.filter(function (one) { return !one.sid; })[0];
-        if (s && e.sessionId) {
-            seen.ids.push(e.sessionId);
-        }
-        return s;
-    };
-    var settle = function (steps: ((e?: any) => void)[] | null, i: number, e?: unknown): void {
-        if (steps) {
-            steps[i](e);
-        }
-    };
-    video.addEventListener('webkitkeymessage', function (e: any) {
-        var s = sessionOf(e);
-        if (s) {
-            s.sid = e.sessionId;
-            settle(s.requested, 0);
-            settle(s.added, 0);
-            s.requested = s.added = null;
-            s.on.message({ message: e.message });
-        }
-    });
-    video.addEventListener('webkitkeyadded', function (e: any) {
-        var s = sessionOf(e);
-        if (s) {
-            settle(s.added, 0);
-            s.added = null;
-        }
-    });
-    video.addEventListener('webkitkeyerror', function (e: any) {
-        var s = sessionOf(e);
-        if (!s) {
-            return;
-        }
-        var code = e.errorCode ? e.errorCode.code : 0;
-        var why = { name: 'key error ' + code + (e.systemCode ? ' (' + e.systemCode + ')' : '') };
-        if (s.requested || s.added) {
-            settle(s.requested, 1, why);
-            settle(s.added, 1, why);
-            s.requested = s.added = null;
-            return;
-        }
-        // (MEDIA_KEYERR_OUTPUT: a display the content may not go to)
-        var status = code === 4 ? 'output-restricted' : 'internal-error';
-        s.keyStatuses = { forEach: function (fn) { fn(status); } };
-        if (s.on.keystatuseschange) {
-            s.on.keystatuseschange({});
-        }
-    });
 }
 
 /** The init data a format's init piece brings, as the key system's 'encrypted' event gives it: an MP4's every pssh box

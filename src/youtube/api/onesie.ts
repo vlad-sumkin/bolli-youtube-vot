@@ -15,7 +15,7 @@ import { forget, load, save } from '../core/store.js';
 import { aesCtr } from './aes.js';
 import { hmacSigner } from './sha256.js';
 import { base64, base64Bytes, bytes, fields, num, umpParts, Writer } from './sabr.js';
-import { answer, noAnswer, Via, youtubePage } from './youtube.js';
+import { answer, lostToLine, noAnswer, Via, youtubePage } from './youtube.js';
 
 /** YouTube's TV config (its app asks it at each start), whose living-room player config holds the hot config */
 var CONFIG_PATH = '/tv_config?action_get_config=true&client=lb4&theme=cl';
@@ -182,13 +182,13 @@ var NO_KEY = 'no key';
 
 /** The TV config's hot config */
 function tvKey(w: Window): Promise<Kept> {
-    return answer(w, 'GET', CONFIG_PATH, null, {}).then(read(tvConfigKey));
+    return answer(w, 'GET', CONFIG_PATH, null, {}, false, true).then(read(tvConfigKey));
 }
 
 /** The Android config's hot config */
 function androidKey(w: Window): Promise<Kept> {
     return answer(w, 'POST', ANDROID_CONFIG, JSON.stringify({ context: { client: ANDROID } }),
-        { 'Content-Type': 'application/json', 'X-YouTube-Client-Name': ANDROID_NAME, 'X-YouTube-Client-Version': ANDROID.clientVersion }).then(read(androidConfigKey));
+        { 'Content-Type': 'application/json', 'X-YouTube-Client-Name': ANDROID_NAME, 'X-YouTube-Client-Version': ANDROID.clientVersion }, false, true).then(read(androidConfigKey));
 }
 
 /** A config's reply read by parse ('HTTP <status>' where it is not 200) */
@@ -278,7 +278,7 @@ function madeOf(k: Kept): HotConfig | null {
 function serverFor(baseUrl: string): Promise<string> {
     if (!server || server.base !== baseUrl || Date.now() - server.at > SERVER_MS) {
         var asked = youtubePage().then(function (w) {
-            return answer(w, 'GET', 'https://redirector.googlevideo.com' + baseUrl + '&alr=yes&id=' + Math.floor(Math.random() * 100000), null, {});
+            return answer(w, 'GET', 'https://redirector.googlevideo.com' + baseUrl + '&alr=yes&id=' + Math.floor(Math.random() * 100000), null, {}, false, true);
         }).then(function (r) {
             var to = r.text.replace(/\s+/g, '');
             var host = (/^https?:\/\/([^\/?#]+)/.exec(to) || [])[1] || '';
@@ -391,9 +391,11 @@ function ask(w: Window, json: string, headers: { [name: string]: string }, as: {
                     return text;
                 });
             }).then(null, function (e: Error & { status?: number }) {
-                // (YouTube's own refusal through them is no reason to drop them; the media server refusing the request,
-                // or a reply not made with the key, drops the key too: a kept one would be used for hours)
-                if (!e.status) {
+                // (YouTube's own refusal through them is no reason to drop them, nor no answer while the line is down,
+                // which is the line's: kept, the line's return asks through them at once, with no redirector first; the
+                // media server refusing the request, or a reply not made with the key, drops the key too: a kept one
+                // would be used for hours)
+                if (!e.status && !lostToLine(e)) {
                     drop(used, /proxy|player response|^HTTP 4/.test(e.message));
                 }
                 throw e;

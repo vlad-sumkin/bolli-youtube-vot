@@ -4,6 +4,7 @@
 // here and draws the text itself in an overlay above the video.
 
 import { h } from '../core/dom.js';
+import { dressCaption } from '../ui/caption-look.js';
 
 export interface Cue {
     /** Seconds */
@@ -114,6 +115,21 @@ export class SubtitleTrack {
         this.last = pieceAt(starts, this.last, t);
         return this.texts[this.last];
     }
+
+    /** When the text shown changes next after t (seconds; -1: never) */
+    nextAt(t: number): number {
+        return nextPiece(this.starts, this.last, t, -1);
+    }
+}
+
+/** Where the piece after the one at t begins (last: the one of the lookup before, as pieceAt's); end: after the last
+ * piece. -1 before metadata (NaN) or with no pieces */
+export function nextPiece(starts: number[], last: number, t: number, end: number): number {
+    if (!starts.length || !(t === t)) {
+        return -1;
+    }
+    var k = t < starts[0] ? 0 : pieceAt(starts, last, t) + 1;
+    return k < starts.length ? starts[k] : end;
 }
 
 /**
@@ -132,6 +148,8 @@ export class SubtitleView {
     private sample: string | null = null;
     /** The size, a percentage of the stylesheet's (Settings › Subtitle size) */
     private size = 100;
+    /** The colours it is drawn in ('' the stylesheet's: ui/caption-look.ts dressCaption) */
+    private look = '';
 
     constructor(private container: HTMLElement) {
         // Inline, so a background is drawn per line; pre-line breaks at '\n' and still wraps long lines
@@ -154,7 +172,12 @@ export class SubtitleView {
         }
     }
 
-    /** A sample shown while the video shows no subtitle (choosing a size: something to see it on); null: none */
+    /** The text in the colours chosen (or tried: ui/caption-look.ts), at once; nothing written while they are the same */
+    setLook(): void {
+        this.look = dressCaption(this.text, this.look);
+    }
+
+    /** A sample shown while the video shows no subtitle (choosing a size or a colour: something to see it on); null: none */
     setSample(text: string | null): void {
         this.sample = text;
         this.paint();

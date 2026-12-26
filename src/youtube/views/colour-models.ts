@@ -5,6 +5,8 @@
 // stylesheet's classes in YouTube's own colours, which the look's rules colour as they colour the app's (ui/theme.ts
 // progressRules, panelRules, signRules, made from youtube.css: tools/light_theme.mjs), so a colour tried on the app
 // (ui/theme.ts tryLook) shows on them in the same frame, with nothing of their own to do per key.
+// The subtitles' colours (Settings › Language & subtitles › Subtitle colours): a sample of them over a bright picture and
+// a dark one, side by side, drawn by the player's own (player/subtitles.ts).
 // Speed: each model made the first time its tab shows while the page is open (in the language then; the loading sign's
 // anew where another is in force), in the frame the tab's colours are drawn in (colour-page.ts fill); the window and the
 // models put away by standsBy (a transform: nothing drawn anew, as the Icons page's window); a spinner moves on the
@@ -12,8 +14,10 @@
 // while nothing happens. No picture asked for but the logo's the loading sign's preview shows (views/sign-preview.ts).
 // Styled by themes/<id>.css (by-colours-model, kept dark on a light page: tools/light_theme.mjs OVER).
 
+import { prefs } from '../api/prefs.js';
 import { h, setShown, setText, standsBy, toggleClass } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
+import { SubtitleView } from '../player/subtitles.js';
 import { FillLoader, GLIDE_EASE } from '../ui/fill-loader.js';
 import { icon } from '../ui/icons.js';
 import { logo, logoFile, LOGOS } from '../ui/logo.js';
@@ -22,8 +26,8 @@ import { lookPart } from '../ui/theme.js';
 import { SHOW_MS, signSays } from './sign-preview.js';
 
 /** What a tab shows over the app: '' nothing (the app behind shows its colour), the player's bars, the loading sign, the
- * player's panels */
-export type ModelKind = '' | 'progress' | 'sign' | 'panels';
+ * player's panels, a subtitle */
+export type ModelKind = '' | 'progress' | 'sign' | 'panels' | 'captions';
 
 /** The loading sign's model: its box, the plate, the sign's name and the note under it, the sign it shows, a spinner
  * and the channel's picture filling up (made as needed) */
@@ -43,6 +47,8 @@ export class ColourModels {
     private boxes: { [kind: string]: HTMLElement } = {};
     private kind: ModelKind = '';
     private sign: SignModel | null = null;
+    /** The subtitle's sample */
+    private sample: SubtitleView | null = null;
     /** The pause of the sign's moving parts (SHOW_MS after a colour tried) */
     private stillTimer = 0;
 
@@ -56,7 +62,7 @@ export class ColourModels {
     open(): void {
         this.win.innerHTML = '';
         this.boxes = {};
-        this.sign = null;
+        this.sign = this.sample = null;
         this.kind = '';
         standsBy(this.win, true);
         setShown(this.win, true);
@@ -92,6 +98,13 @@ export class ColourModels {
         if (kind === 'sign') {
             this.drawSign();
             this.turn();
+        }
+    }
+
+    /** The subtitle's sample in the colours shown now (set, or tried) */
+    dress(): void {
+        if (this.sample) {
+            this.sample.setLook();
         }
     }
 
@@ -132,6 +145,8 @@ export class ColourModels {
             this.buildBars(box);
         } else if (kind === 'panels') {
             this.buildPanels(box);
+        } else if (kind === 'captions') {
+            this.buildCaption(box);
         } else {
             this.sign = {
                 box: box,
@@ -184,6 +199,17 @@ export class ColourModels {
             card.appendChild(h('div', 'by-colours-comment-line'));
             card.appendChild(h('div', 'by-colours-comment-line'));
         }
+    }
+
+    /** A subtitle at the size chosen, over a bright picture and a dark one side by side */
+    private buildCaption(box: HTMLElement): void {
+        box.appendChild(h('div', 'by-colours-day'));
+        box.appendChild(h('div', 'by-colours-night'));
+        var line = box.appendChild(h('div', 'by-colours-caption')) as HTMLElement;
+        this.sample = new SubtitleView(line);
+        this.sample.setSize(prefs().captionSize);
+        this.sample.setSample(tr('This is how your subtitles look'));
+        this.dress();
     }
 
     /** The loading sign in force on its plate, as at a start (a spinner turning, the channel's picture filling up with

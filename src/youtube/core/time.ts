@@ -46,6 +46,12 @@ export function localClock(ms: number): string {
     return timeOfDay(d.getHours(), d.getMinutes(), twelveHour());
 }
 
+/** The minute of the device's own day at an instant (0 at midnight) */
+export function minuteOf(ms: number): number {
+    var d = new Date(ms);
+    return d.getHours() * 60 + d.getMinutes();
+}
+
 /** The device's own "hh:mm" (with seconds: "hh:mm:ss") for an instant in 24 hours whatever the clocks show: the app's
  * notes of what happened (Settings › About › Error log, a stream's state), read beside other logs */
 export function clock24(ms: number, seconds?: boolean): string {

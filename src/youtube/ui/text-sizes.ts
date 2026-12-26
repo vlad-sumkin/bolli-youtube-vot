@@ -64,6 +64,11 @@ export function sameSizes(a: TextSizes | null | undefined, b: TextSizes | null |
     return TEXT_KINDS.every(function (kind) { return sizeIn(a, kind) === sizeIn(b, kind); });
 }
 
+/** What stands under the time a video ends, itself under the clock over the video (themes/youtube.css: 88 px from the
+ * top): lower with a larger clock, by what the tallest style (Dial) grows, 122 px down at KIND_LARGEST's 32 */
+var UNDER_ENDS = '.by-player--clock-left.by-player--clock-two .by-stats, .by-player--clock-left.by-player--clock-two .by-paid-row, ' +
+    '.by-player--clock-right.by-player--clock-two .by-volume';
+
 /** kind's rules at px, as CSS ('' at its default: the stylesheet's own; always: its rules even there, as a screen's tiles
  * write theirs over those set: ui/theme.ts tileTextRules). Each rule [selector, font size, its own line height (0: none,
  * or a box's), max height, a box's line height (tools/text_sizes.mjs: the box grows by what its text grows, never below
@@ -82,7 +87,7 @@ export function kindRules(kind: string, px: number, always?: boolean): string {
         css += r[0] + ' { font-size: ' + Math.round(r[1] * k) + 'px' + (lh ? '; line-height: ' + lh + 'px' : box ? '; line-height: ' + box + 'px' : '') +
             (r[3] ? '; max-height: ' + Math.round(r[3] / r[2]) * lh + 'px' : '') + (height ? '; height: ' + height + 'px' : '') + '; }\n';
     });
-    return css;
+    return kind === 'clock' && k > 1 ? css + UNDER_ENDS + ' { top: ' + Math.round(88 + 56 * (k - 1)) + 'px; }\n' : css;
 }
 
 /** The line height of kind's rule for selector at sizes (px): the stylesheet's own scaled */

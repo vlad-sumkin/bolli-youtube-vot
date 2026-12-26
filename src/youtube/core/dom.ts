@@ -290,17 +290,6 @@ export function releaseImages(root: HTMLElement, keep?: Element[]): void {
     }
 }
 
-/** The images under root that are on screen now and have a source */
-export function imagesInSight(root: HTMLElement): Element[] {
-    return [].filter.call(root.getElementsByTagName('img'), function (img: HTMLImageElement) {
-        if (!img.getAttribute('src')) {
-            return false;
-        }
-        var r = img.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < LAYOUT_WIDTH && r.top < LAYOUT_HEIGHT;
-    });
-}
-
 export function restoreImages(root: HTMLElement): void {
     var imgs = root.querySelectorAll('img[data-src]');
     for (var i = 0; i < imgs.length; i++) {
@@ -398,6 +387,34 @@ export function fadeInImages(): void {
 /** Layout is written in 1280x720 units; index.html zooms it to the viewport */
 export var LAYOUT_WIDTH = 1280;
 export var LAYOUT_HEIGHT = 720;
+
+/** An element's box on screen, in the layout's units (left and top from the screen's) */
+export interface Box {
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    width: number;
+    height: number;
+}
+
+/** Where el is on screen, in the layout's units (as its tiles' numbers and the styles' px; never
+ * getBoundingClientRect itself: tests/youtube-layout-box.test.mjs). An engine from Chrome 128 on gives a zoomed
+ * page's boxes in the window's units (the standard CSS zoom) and tells an element's zoom (currentCSSZoom); the
+ * older ones give them in the layout's and tell none. Taken for the layout's there, a tile's preview stood 1.5 times
+ * as far out and as large on a 4K TV with webOS 26 (issue 37), a press on the progress bar aimed beside the pointer
+ * and the pictures in the screen's right and lower third counted as out of sight. The engine's own box where the
+ * page is not zoomed, or the engine is an older one: nothing made */
+export function layoutBox(el: Element | Range): Box {
+    var box = el.getBoundingClientRect();
+    // (a range's box in the units of the element it begins in)
+    var zoom = ((el as Range).startContainer as { currentCSSZoom?: number } || el).currentCSSZoom;
+    if (!zoom || zoom === 1) {
+        return box;
+    }
+    return { left: box.left / zoom, top: box.top / zoom, right: box.right / zoom, bottom: box.bottom / zoom, width: box.width / zoom,
+        height: box.height / zoom };
+}
 
 /** Images are requested at this factor so they stay sharp */
 export function uiScale(): number {

@@ -123,8 +123,10 @@ export interface SabrAnswer {
     start: number[];
     stop: number[];
     discard: number[];
-    /** A live stream's head: its latest segment's number and start (ms, the stream's own time); null: none told */
-    live: { head: number; headMs: number } | null;
+    /** A live stream's head: its latest segment's number and start (ms, the stream's own time), and where what the
+     * server serves of the stream starts and where a player's time in it ends (its seekable window's start and end, ms;
+     * -1: not told); null: none told */
+    live: { head: number; headMs: number; fromMs: number; toMs: number } | null;
     /** A live stream's ad breaks the answer names, and the ids of those it says are over */
     ads: SabrAd[];
     adsOver: string[];
@@ -354,12 +356,13 @@ function formatId(id: FormatId): Writer {
     return id.xtags ? w.string(3, id.xtags) : w;
 }
 
-/** Tests on a TV (debug.ts sabrTry), by name: watch: 1, each answer's policy kept in sabrPolicies, and every answer
- * read as it comes told in the play log; slow, slowAfter: a video answer held as a server sending slow times the
+/** Tests on a TV (debug.ts sabrTry), by name: watch: 1, each answer's policy kept in sabrPolicies, and every request
+ * and every answer read as it comes told in the play log; slow, slowAfter: a video answer held as a server sending slow times the
  * video's own rate would send it, from slowAfter s on; ahead, aheadMb: how far and how many megabytes the engine loads
  * ahead; cut: with less than this many seconds ahead an answer is read as it comes; whole: 1, only a start's or a
  * seek's first is (as before 2026-12-05); keepWorker: 1, a worker that read megabytes is used again
- * (player/sabr-engine.ts). Nothing set: nothing changed */
+ * (player/sabr-engine.ts); noAhead: 1, no Short's first answer fetched ahead; aheadKeep: how long one is kept (s:
+ * aheadFirst). Nothing set: nothing changed */
 export var sabrTried: { [name: string]: number } = {};
 /** The answers' policies while watched (sabrTried.watch): [when, audio readahead, video readahead, most ms between
  * requests, wait, least audio readahead, least video readahead] (ms), and their protection status ([when, -1, status,
@@ -702,7 +705,12 @@ export class SabrReader {
                 break;
             case LIVE_METADATA:
                 f = fields(data);
-                a.live = { head: num(f, 3), headMs: num(f, 4) };
+                // (its seekable window's start and end: min_seekable_time's and max_seekable_time's ticks at their
+                // timescales. A stream with no rewind serves from two segments behind the head on, whatever its formats'
+                // window says: seen 2026-12-17 on ABC News Live and talkSPORT, whose start and end of the window were the
+                // same)
+                a.live = { head: num(f, 3), headMs: num(f, 4), fromMs: num(f, 13) ? num(f, 12) / num(f, 13) * 1000 : -1,
+                    toMs: num(f, 15) ? num(f, 14) / num(f, 15) * 1000 : -1 };
                 break;
             case CUEPOINT_LIST:
                 // Each track's cue point of a break (CuepointInfo: the Cuepoint, and the time range it starts at): the

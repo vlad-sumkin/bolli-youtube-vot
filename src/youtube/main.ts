@@ -10,15 +10,15 @@
 // open pages. Back from a video returns to where it was picked; Back in the
 // rail goes to the start page, then exits. Debug hooks live in window.__bolli (debug.ts).
 
-import { afterFrame, atLoad, atShown, fadeInImages, h, isStandingBy, LAYOUT_HEIGHT, LAYOUT_WIDTH, standsBy, toggleClass } from './core/dom.js';
+import { afterFrame, atLoad, atShown, fadeInImages, h, isStandingBy, LAYOUT_HEIGHT, LAYOUT_WIDTH, layoutBox, standsBy, toggleClass } from './core/dom.js';
 import { lunaAsk } from './core/luna.js';
 import { screenAgain, signedAhead, takeScreenHdr } from './api/streams.js';
-import { language, setLanguage, tr } from './core/i18n.js';
-import { ASK_MS, BolliKey, initKeys, isTyping, KEY, keyCame, lastKeyAt, ownPress, setActive, setHoldOk } from './core/keys.js';
+import { language, rightToLeftRules, setLanguage, tr } from './core/i18n.js';
+import { ASK_MS, BolliKey, initKeys, isTyping, KEY, keyCame, lastKeyAt, okHeldBy, okReleased, okTakenBy, ownPress, sendKey, setActive, setHoldOk } from './core/keys.js';
 import { initPerf, mark, noteKey } from './core/perf.js';
 import { readRest } from './core/rest.js';
 import { dropped, watchScripts } from './core/problems.js';
-import { android, exitApp, ignorePointer, stopListening } from './core/platform.js';
+import { android, exitApp, ignorePointer, oldEngine, stopListening } from './core/platform.js';
 import { initPointer, Layer, takesPointer } from './core/pointer.js';
 import { initScreenSaver } from './core/screensaver.js';
 import { load, save } from './core/store.js';
@@ -28,7 +28,7 @@ import { PROBLEM, toast, toastDark } from './ui/toast.js';
 import { screenIsOff, screenKey, screenLayer, screenOff, screenWake } from './ui/screen-off.js';
 import { googleOf, keptProfiles, ownChannel, Profile, profiles, signOut } from './api/accounts.js';
 import { saveAvatars } from './api/avatars.js';
-import { Channel, channelAhead, isChannel, isShortsTab, keptChannel } from './api/channel.js';
+import { Channel, channelAhead, channelHandle, isChannel, isShortsTab, keptChannel } from './api/channel.js';
 import { dearrowFetch, dearrowOn, saveDearrow, Wanted } from './api/dearrow.js';
 import { allVideos, first, get, home, keepable, keptPage, listNext, OLD_MS, page, Page, pageAhead as fetchPageAhead, PageButton, PlaylistInfo, Rows, searchAhead as fetchSearchAhead, sized, SubChannel, subscriptions, tabAhead, tapAhead, text, toastOf, Video } from './api/feed.js';
 import { freshGuideNames, guideNames } from './api/guide.js';
@@ -43,24 +43,25 @@ import { forgetRecentSearches } from './api/suggest.js';
 import { canInstall, installAway, installUpdate, offered, onUpdate, updateOut, updateState, updating } from './api/update.js';
 import { checkAgain, checkVersion } from './api/version-check.js';
 import { bindable, passShortcutKeys, PLAYER, releaseKeys, runsOver, SCREENS, shortcutAt } from './api/shortcuts.js';
-import { forgetSaves, run, Subscribe, watchInfo } from './api/watch.js';
+import { forgetSaves, restOn, run, Subscribe, watchInfo } from './api/watch.js';
 import { forgetRows, keepRows, keptFor, keptRows } from './api/kept-rows.js';
 import { account, guestChosen, Identity, isBrand, lastAccount, NO_TOKEN, onAccountChange, useGuest, useIdentity } from './api/youtube.js';
 import { forgetHistorySettings } from './api/account-settings.js';
-import { aiDue, aiWhy, keepCount, setAiChannel, watchList } from './api/aislist.js';
+import { aiDue, aiWhy, keepCount, reportAi, setAiChannel, watchList } from './api/aislist.js';
 import { channelOf, FilterScreen, hidesChannels, manyChannels, toggleFilters, toggleShorts } from './api/filters.js';
-import { ListQueue } from './player/list-queue.js';
+import { ListQueue, mixQueue } from './player/list-queue.js';
 import { OwnPlayer } from './player/own-player.js';
 import { cardOf, cardsLeft, cardsShown, hasHomeCards } from './api/home-cards.js';
 import { addRow, hasHomeRows, homeFrom, isRow, LATER, removeRow, rowPage, rowsAnew, rowsDue } from './api/home-rows.js';
 import { forgetPages, openPages } from './api/page-store.js';
-import { cancelPreload, firstStreams, preloadVideo, startSoon } from './player/preload.js';
+import { cancelPreload, firstStreams, preloadFirst, preloadVideo, startSoon } from './player/preload.js';
 import { TilePreview } from './player/preview.js';
 import { TvApp } from './player/tv-app.js';
 import { apply, askToClear, flipSubscription } from './ui/account.js';
 import { Question } from './ui/question.js';
 import { SidePanel } from './ui/side-panel.js';
-import { applyTheme, hideKey, layBehindSoon, marginTried, screenTiles, lookOf, metrics, MINE, onTextSize, onTrying, plainLook, prepareSheets, setAutoHide,
+import { restTitle, stopTitle } from './ui/long-title.js';
+import { applySlides, applyTheme, hideKey, layBehindSoon, marginTried, screenTiles, lookOf, metrics, MINE, onTextSize, onTrying, plainLook, prepareSheets, setAutoHide,
     setSpaceKey, showHides, sideHidden, sidePad, sizesTrying, spaceKey, tilesTrying, topHidden, TOPICS, tryMargin, useWhoDark } from './ui/theme.js';
 import { TileScreen } from './ui/tile-sizes.js';
 import { shownStyle } from './ui/clock.js';
@@ -70,7 +71,7 @@ import './ui/themes/youtube.js';
 import { AccountsView } from './views/accounts.js';
 import { SignInView } from './views/signin.js';
 import { Rail, RailEntry, RailItem } from './views/rail.js';
-import { Cast, launchParams, parseDeepLink } from './cast.js';
+import { Cast, launchedLink, launchParams, parseDeepLink } from './cast.js';
 import { SearchView } from './views/search.js';
 import { debugHooks } from './debug.js';
 import { ChannelView, KnownChannel } from './views/channel.js';
@@ -87,17 +88,28 @@ import { votWarmup } from './vot/protocol.js';
 
 // The build version (filled in by tools/build_app.mjs), exposed on the page
 document.documentElement.setAttribute('data-version', '__BOLLI_VERSION__');
+// A language written right to left: its texts' direction, by rules of the page's own for those languages alone
+// (core/i18n.ts rightToLeftRules), there before the first screen is made
+var rtlRules = rightToLeftRules();
+if (rtlRules) {
+    var rtlStyle = document.createElement('style');
+    rtlStyle.textContent = rtlRules;
+    document.head.appendChild(rtlStyle);
+}
 
 initPerf();
 // (a script's own failure from here on is noted: Settings › About › Latest problems)
 watchScripts();
 mark('start');
 var root = document.getElementById('app') as HTMLElement;
+/** The classes of #app drawn after every key, as written (drawRootClass) */
+var rootClasses: { [name: string]: boolean } = {};
 var stage = h('div', 'bd-stage');
 // Theme first: screens are laid out with its sizes, and beside the rail as Settings › Screens › Auto-hide has them
 applyTheme(prefs().theme);
 setAutoHide(prefs().autoHide, prefs().autoHideLeft, prefs().autoHideTop);
 hideClasses();
+applySlides();
 // The times of day in 12 or 24 hours as the profile in front has it (Settings › Screens › Time format)
 readTwelveHour(function () { return prefs().clock12; });
 /** Screens that are one YouTube browse page: Library and the topic pages from the TV app's rail (/guide). Films are
@@ -239,6 +251,10 @@ var FILMS_LEFT_MS = 30000;
 var filmTimer = 0;
 /** While a video shows, the app's pictures are released after this, leaving memory to the player */
 var RELEASE_MS = 10000;
+/** A video's picture moving, the rows under it are renewed after this (ms), its cover gone: the TV's clock moves 0.1-0.4 s
+ * before its first frames show, the cover goes 0.5-1 s after it moves, and drawing the rows is a block of 50-100 ms (the
+ * 2017 LG, 2026-12-22) */
+var ROWS_MS = 1200;
 var releaseTimer = 0;
 /** Pictures released while a player covers the app (restored when it closes) */
 var released: HTMLImageElement[] = [];
@@ -310,7 +326,7 @@ function feedSection(id: string, load: () => Promise<Rows>, name: string, empty:
 }
 
 function feedTexts(name: string, empty: string): FeedTexts {
-    return { empty: empty, noAccount: NO_ACCOUNT, failed: tr('Could not load {1}. Press OK to try again.', name) };
+    return { empty: empty, noAccount: NO_ACCOUNT, failed: tr('Could not load {1}. Press OK to try again.', name), name: name };
 }
 
 /** Page options: full screen with a back arrow when the theme wants it, page buttons, fade-in as rows arrive. A page
@@ -422,13 +438,8 @@ function hidesTaken(): void {
  * over a section, which keep their own margins): the open rail pushes it further (by-app--bare, ui/theme.ts
  * setRailWidth). Written only where that changed (after every key: no string made at one otherwise) */
 function drawBare(): void {
-    var bare = sideHidden() && current !== 'search' && !pages.length;
-    if (bare !== bareShown) {
-        bareShown = bare;
-        toggleClass(root, 'by-app--bare', bare);
-    }
+    drawRootClass('by-app--bare', sideHidden() && current !== 'search' && !pages.length);
 }
-var bareShown = false;
 
 /** OK on a channel in Subscriptions opens its channel page; without one, its latest videos as a grid */
 function openSubChannel(c: SubChannel): void {
@@ -654,7 +665,7 @@ function section(id: string): Screen {
             (sections[id] as SettingsView).onPreview = previewBehind;
             (sections[id] as SettingsView).onRailOpen = function (on) {
                 menu.showOpen(on);
-                toggleClass(root, 'by-app--rail', on || menuFocused);
+                drawRootClass('by-app--rail', on || menuFocused);
             };
             (sections[id] as SettingsView).onCover = function (on) { menu.cover(on); };
             // (after the key's own frame, as the clock's style: the choice ticked first, the screens moved after)
@@ -1116,6 +1127,14 @@ function dropPages(id: string): void {
     list.length = 0;
 }
 
+/** Section id shown itself, not a page left open over it (switchSection drops the current section's only) */
+function sectionItself(id: string): void {
+    if (id !== current) {
+        dropPages(id);
+    }
+    switchSection(id);
+}
+
 /** The screen section id shows: its top page, else the section itself (undefined: not built yet) */
 function screenOf(id: string): Screen | undefined {
     var list = pagesOf[id];
@@ -1269,7 +1288,9 @@ function pageView(p: Page, known?: KnownChannel): Screen {
     var texts = {
         empty: tr('Nothing here yet.'),
         noAccount: NO_ACCOUNT,
-        failed: tr('Could not load this page. Press OK to try again.')
+        failed: tr('Could not load this page. Press OK to try again.'),
+        // (which page, for the Error log: its id is YouTube's public one; with its parameters or not)
+        name: 'page ' + p.browseId + (p.params ? ' with parameters' : '')
     };
     if (isChannel(p)) {
         return new ChannelView(p, texts, openTile, openPage, openSearch, known, function (c: Channel) {
@@ -1678,10 +1699,13 @@ function inTurns(steps: (() => void)[], patient?: boolean): void {
 /** Number of visible tile pictures not loaded yet (including ones without a src yet) */
 function picturesWaiting(): number {
     // In sight: within the layout's screen (its units, as the tiles': index.html zooms it, so not the window's size)
+    // (the ones loaded told first: the layout is read for the others only)
     return [].filter.call(stage.querySelectorAll('.bd-tile img'), function (img: HTMLImageElement) {
-        var at = img.getBoundingClientRect();
-        return at.width > 0 && at.right > 0 && at.bottom > 0 && at.top < LAYOUT_HEIGHT && at.left < LAYOUT_WIDTH &&
-            !(img.getAttribute('src') && img.complete);
+        if (img.getAttribute('src') && img.complete) {
+            return false;
+        }
+        var at = layoutBox(img);
+        return at.width > 0 && at.right > 0 && at.bottom > 0 && at.top < LAYOUT_HEIGHT && at.left < LAYOUT_WIDTH;
     }).length;
 }
 
@@ -1763,6 +1787,7 @@ function ownSettings(account: string): boolean {
     // (the look: the logo with it, drawn anew where theirs is another (ui/logo.ts showLogo); their picture as the logo:
     // logoAccount, once the account is told)
     applyTheme(prefs().theme);
+    applySlides();
     menu.arrange(prefs().railOrder, prefs().railHidden);
     // (the screens' clock in their style, or off as theirs: not at the next minute)
     tickClock();
@@ -2127,7 +2152,8 @@ function play(video: Video): void {
     if (bolli) {
         // A video closed a moment ago (e.g. Back by mistake) resumes as it was, with its play list if any (not from the
         // start)
-        var queue = video.list ? new ListQueue(video.list, video.id, video.repeat) : null;
+        // (a Mix tile: its songs as they come, issue #25 bug 7)
+        var queue = video.list ? new ListQueue(video.list, video.id, video.repeat) : video.mix ? mixQueue(video, video.mix) : null;
         if (queue && video.playlist) {
             followList(queue, video.playlist);
         }
@@ -2233,6 +2259,8 @@ function stageEnded(list: FeedView, id: string): void {
     var next = prefs().listAutoplay && listScreen() === list && !own.busy && !tv.busy ? list.nextAfter(id) : '';
     if (next) {
         list.focusOn(next, true);
+        // (no key, so no rest of its own)
+        titleFocused(focusedTile());
         showOnStage(list, next);
     }
 }
@@ -2247,73 +2275,76 @@ function preloadFocused(): void {
     if (ownPress()) {
         askTimer = setTimeout(askFocused, ASK_MS) as unknown as number;
     }
-    readyTimer = setTimeout(function () { readyFocused(false); }, READY_REST_MS) as unknown as number;
+    readyTimer = setTimeout(readyFocused, READY_REST_MS) as unknown as number;
     pageTimer = setTimeout(pageFocused, PAGE_REST_MS) as unknown as number;
-    preloadTimer = setTimeout(function () {
-        var p = prefs();
-        if (own.busy || tv.busy || document.hidden) {
-            return;
+    preloadTimer = setTimeout(preloadRest, PRELOAD_REST_MS) as unknown as number;
+}
+
+/** preloadFocused's longer rest came (PRELOAD_REST_MS; named: no function made at every key) */
+function preloadRest(): void {
+    var p = prefs();
+    if (own.busy || tv.busy || document.hidden) {
+        return;
+    }
+    // A channel's Play mix: its preview in the banner after YouTube's delay, the header over it, as YouTube's
+    var view = screen();
+    var header = view instanceof ChannelView ? view.headerPreview() : null;
+    if (header) {
+        var channel = view as ChannelView;
+        var wanted = header;
+        if (p.previews !== 'off' && p.channelBanner === 'video' && !tv.warming) {
+            headerTimer = setTimeout(function () {
+                if (own.busy || tv.busy || document.hidden || screen() !== channel || !channel.headerPreview()) {
+                    return;
+                }
+                tv.shutDown();
+                // (under the page: its header shows on the video; the banner's picture gives way as the player
+                // displays the video, its copy of the picture over it, not before)
+                preview.show(wanted.id, wanted.frame, p.previews === 'sound' && wanted.sound, { square: true, under: true,
+                    began: function () { underPage(channel, true); }, done: function () { underPage(channel, false); } });
+            }, Math.max(0, wanted.delay - PRELOAD_REST_MS)) as unknown as number;
         }
-        // A channel's Play mix: its preview in the banner after YouTube's delay, the header over it, as YouTube's
-        var view = screen();
-        var header = view instanceof ChannelView ? view.headerPreview() : null;
-        if (header) {
-            var channel = view as ChannelView;
-            var wanted = header;
-            if (p.previews !== 'off' && p.channelBanner === 'video' && !tv.warming) {
-                headerTimer = setTimeout(function () {
-                    if (own.busy || tv.busy || document.hidden || screen() !== channel || !channel.headerPreview()) {
-                        return;
-                    }
-                    tv.shutDown();
-                    // (under the page: its header shows on the video; the banner's picture gives way as the player
-                    // displays the video, its copy of the picture over it, not before)
-                    preview.show(wanted.id, wanted.frame, p.previews === 'sound' && wanted.sound, { square: true, under: true,
-                        began: function () { underPage(channel, true); }, done: function () { underPage(channel, false); } });
-                }, Math.max(0, wanted.delay - PRELOAD_REST_MS)) as unknown as number;
-            }
-            return;
+        return;
+    }
+    var tile = focusedTile();
+    readyForFilms(tile);
+    // A channel's sub page button (Videos, Shorts, ...): that page, as a page tile's
+    var sub = view instanceof ChannelView ? view.focusedPage() : null;
+    if (sub) {
+        pageReady(sub);
+        return;
+    }
+    // A playlist's preview plays in its frame as its own setting says (not in the tile), its details asked for (not
+    // while the screen's pictures are still loading)
+    var list = listScreen();
+    var frame = list && list.frame;
+    var previews = frame ? !!frame.preview() : p.previews !== 'off';
+    var waiting = tv.warming || picturesWaiting();
+    if (frame && !waiting) {
+        frame.details();
+    }
+    var video = waiting || !p.preload && !previews ? null : tile;
+    if (!video || video.page || video.movie) {
+        if (video && video.page) {
+            pageReady(video.page, knownOf(video));
         }
-        var tile = focusedTile();
-        readyForFilms(tile);
-        // A channel's sub page button (Videos, Shorts, ...): that page, as a page tile's
-        var sub = view instanceof ChannelView ? view.focusedPage() : null;
-        if (sub) {
-            pageReady(sub);
-            return;
+        return;
+    }
+    if (p.preload) {
+        readyFocused(true);
+        if (!own.readyFor(video.id)) {
+            preloadTile(video, previews || own.leftId === video.id);
         }
-        // A playlist's preview plays in its frame as its own setting says (not in the tile), its details asked for (not
-        // while the screen's pictures are still loading)
-        var list = listScreen();
-        var frame = list && list.frame;
-        var previews = frame ? !!frame.preview() : p.previews !== 'off';
-        var waiting = tv.warming || picturesWaiting();
-        if (frame && !waiting) {
-            frame.details();
-        }
-        var video = waiting || !p.preload && !previews ? null : tile;
-        if (!video || video.page || video.movie) {
-            if (video && video.page) {
-                pageReady(video.page, knownOf(video));
-            }
-            return;
-        }
-        if (p.preload) {
-            readyFocused(true);
-            if (!own.readyFor(video.id)) {
-                preloadVideo(video.id, aheadAt(video), video.channel);
-            }
-        }
-        // A preview, not of the video just closed (OK resumes it), nor of the one a playlist's frame plays on
-        var box = focusedFrame();
-        if (list && own.leftId !== video.id && !preview.playing(video.id)) {
-            showOnStage(list, video.id);
-        } else if (!list && previews && box && own.leftId !== video.id) {
-            // Release YouTube's app kept for films: the preview needs the decoder
-            tv.shutDown();
-            preview.show(video.id, box, p.previews === 'sound');
-        }
-    }, PRELOAD_REST_MS) as unknown as number;
+    }
+    // A preview, not of the video just closed (OK resumes it), nor of the one a playlist's frame plays on
+    var box = focusedFrame();
+    if (list && own.leftId !== video.id && !preview.playing(video.id)) {
+        showOnStage(list, video.id);
+    } else if (!list && previews && box && own.leftId !== video.id) {
+        // Release YouTube's app kept for films: the preview needs the decoder
+        tv.shutDown();
+        preview.show(video.id, box, p.previews === 'sound');
+    }
 }
 
 /** The tile the app opened on, once its first screen rests: its video's streams, the heads of its start and its
@@ -2329,7 +2360,14 @@ function firstAhead(): void {
     if (!tile || tile.page || tile.movie || !prefs().preload || own.busy || tv.busy || tv.warming || document.hidden) {
         return;
     }
-    preloadVideo(tile.id, aheadAt(tile), tile.channel);
+    preloadTile(tile);
+}
+
+/** A tile's video loaded ahead (player/preload.ts): a Mix tile's first song's details asked with the mix named, as its
+ * start asks them, not once without it at the rest and again at the start */
+function preloadTile(video: Video, loads?: boolean): void {
+    restOn(video.id, video.mix || '');
+    preloadVideo(video.id, aheadAt(video), video.channel, false, false, loads);
 }
 
 /** A press of its own onto a tile: what OK there needs asked for now (kept: a later rest, the build and the start find
@@ -2349,7 +2387,7 @@ function askFocused(): void {
             pageAhead(page);
         }
     } else if (!tile.movie && !tile.live && !tv.ready && !own.readyFor(tile.id) && own.leftId !== tile.id) {
-        firstStreams(tile.id).then(null, function () { return undefined; });
+        firstStreams(tile.id, aheadAt(tile)).then(null, function () { return undefined; });
     }
 }
 
@@ -2375,22 +2413,44 @@ function pageFocused(): void {
 }
 
 /** The focused video tile's video loaded paused and hidden (own.ready), so OK starts it at once: after READY_REST_MS of
- * rest, or once the longer rest's preload comes (late: the screen's pictures were still coming). A closed video kept to
+ * rest (preloadFocused's timer, which passes nothing: not late), or once the longer rest's preload comes (late: the
+ * screen's pictures were still coming). A closed video kept to
  * resume goes for it (not for its own tile: OK resumes it there). Not a live stream (its preload fetches its newest
- * segments), nor while YouTube's player holds the decoder for films */
-function readyFocused(late: boolean): void {
+ * segments), nor while YouTube's player holds the decoder for films, nor before a silent preview on webOS 1-2, which
+ * lets it go again (own-player.ts peekStart: the picture alone), but as OK goes down (pressed) */
+function readyFocused(late?: boolean, pressed?: boolean): void {
     var video = focusedTile();
-    // (the screen's pictures checked last: it measures them; the late call comes once preloadFocused found them in)
-    if (!prefs().preload || !video || video.page || video.movie || video.live || own.busy || tv.busy || tv.warming || tv.ready ||
-        document.hidden || own.readyFor(video.id) || own.leftId === video.id ||
-        !late && picturesWaiting()) {
+    // (the screen's pictures checked last: it measures them, before a title is written; the late call comes once
+    // preloadFocused found them in)
+    var stays = !prefs().preload || !video || video.page || video.movie || video.live || own.busy || tv.busy || tv.warming || tv.ready ||
+        document.hidden || own.readyFor(video.id) || own.leftId === video.id || !pressed && oldEngine() && silentPreview() ||
+        !late && picturesWaiting();
+    if (!late) {
+        titleFocused(video);
+    }
+    if (stays || !video) {
         return;
     }
     var id = video.id;
-    own.ready(id, aheadAt(video), function () { return firstStreams(id); }, function () {
+    var at = aheadAt(video);
+    own.ready(id, at, function () { return firstStreams(id, at); }, function () {
         var now = tileUnder();
         return !!now && now.id === id;
     });
+}
+
+/** Settings › Screens › Long titles: the title of tile, the one in focus (null: none), shown whole where it is cut, now
+ * that no slide runs, and the last one as it was */
+function titleFocused(tile: Video | null): void {
+    restTitle(tile && prefs().longTitles ? focusedPart('.bd-tile-title') : null, prefs().longTitles === 'unfold');
+}
+
+/** Whether the focused tile's preview will be without sound: Settings' Previews, a playlist's frame by its own */
+function silentPreview(): boolean {
+    var list = listScreen();
+    var frame = list && list.frame;
+    var how = frame && frame.preview();
+    return frame ? !!how && !how.sound : prefs().previews === 'muted';
 }
 
 /** YouTube's app is started and the film preloaded while focus rests on a film tile (only it plays films; from cold,
@@ -2453,7 +2513,32 @@ function screenHolds(): boolean {
 /** Pages over a section (History, a playlist, a channel) have no rail, as a page made for the preview behind Settings
  * has none (pageBehind) */
 function drawPageClass(): void {
-    toggleClass(root, 'by-app--page', (pages.length > 0 || !!(behind && behind.page)) && !menuFocused && metrics().ways.pagesOverAll);
+    drawRootClass('by-app--page', (pages.length > 0 || !!(behind && behind.page)) && !menuFocused && metrics().ways.pagesOverAll);
+}
+
+/** One of the app's classes that updateMenu draws after every key, written only where it changed (no string made at a
+ * key otherwise; the first write of each goes to toggleClass, which reads the element); every writer of these goes
+ * through here, so what is kept is what #app has */
+function drawRootClass(name: string, on: boolean): void {
+    if (rootClasses[name] !== on) {
+        rootClasses[name] = on;
+        toggleClass(root, name, on);
+    }
+}
+
+/** The sidebar's fit waits for the screen's rest (fitUnfitted) */
+var fitWaits = false;
+
+/** The sidebar fitted once it is there and the screen rests, where it was not laid out as it was to be fitted (the app
+ * opened straight on a video, or on a screen without the sidebar) */
+function fitUnfitted(): void {
+    if (menu.unfitted && !fitWaits && !rootClasses['by-app--page'] && !rootClasses['by-app--search']) {
+        fitWaits = true;
+        whenScreenRests(function () {
+            fitWaits = false;
+            menu.fit();
+        }, true);
+    }
 }
 
 /** After every key: only one of rail and screen shows focus */
@@ -2461,9 +2546,10 @@ function updateMenu(): void {
     var view = screen();
     menu.setFocused(menuFocused);
     // As YouTube: the open rail pushes the screen right; Search has a back arrow instead of the rail
-    toggleClass(root, 'by-app--rail', menuFocused);
-    toggleClass(root, 'by-app--search', current === 'search' && !menuFocused);
+    drawRootClass('by-app--rail', menuFocused);
+    drawRootClass('by-app--search', current === 'search' && !menuFocused);
     drawPageClass();
+    fitUnfitted();
     drawBare();
     if (view.setFocused) {
         view.setFocused(!menuFocused);
@@ -2531,7 +2617,9 @@ function hideChannel(name: string, on: Screen, screen: FilterScreen | ''): void 
 
 /** A tile menu's AiSList line (Settings › Add-ons › AiSList on, the tile's channel known): a channel counted as made
  * with AI is always shown from then on (Settings' Always shown), another one is marked as an AI channel (Your AI
- * channels: as AiSList's blocklist); the screen in front drawn again through it */
+ * channels: as AiSList's blocklist) and, unless the viewer turned that off, reported to AiSList's reviewers once the
+ * frame without the menu is drawn (api/aislist.ts reportAi; a toast says whether it went); the screen in front drawn
+ * again through it */
 function aiItem(video: Video, on: Screen): { name: string; listed: boolean; act: () => void } | undefined {
     var p = prefs();
     var name = channelOf(video);
@@ -2548,6 +2636,17 @@ function aiItem(video: Video, on: Screen): { name: string; listed: boolean; act:
             tr('{1} is marked as an AI channel (Settings › Add-ons › AiSList)', name), 'check');
         if (on.refilter) {
             on.refilter();
+        }
+        if (!listed) {
+            afterFrame(function () {
+                reportAi(video.id, function () { return channelHandle(video, name); }).then(function (r) {
+                    if (r === 'sent') {
+                        toast(tr('{1} is marked as an AI channel and sent to AiSList for review', name), 'check');
+                    } else if (r === 'failed') {
+                        toast(tr('AiSList did not get {1}: it stays your own AI channel', name), undefined, PROBLEM);
+                    }
+                });
+            });
         }
     } };
 }
@@ -2626,11 +2725,7 @@ function route(code: number): boolean {
         if (code === KEY.BACK) {
             var start = startPage();
             if (current !== start || pages.length) {
-                // Drop its pages too (switchSection drops them only for the current section)
-                if (current !== start) {
-                    dropPages(start);
-                }
-                switchSection(start);
+                sectionItself(start);
             } else {
                 saveKept();
                 exitApp();
@@ -2842,11 +2937,14 @@ function subscribeShortcut(): void {
 var LAST_KEY = 'youtube.lastVideo';
 
 /** What a card or a row's name on the TV's home screen opened the app with (Android: api/home-cards.ts,
- * api/home-rows.ts), taken from the shell once: ['watch', the video's id, where it plays from (s)], ['page', the row's
- * key], or null (none, or a shell without them) */
+ * api/home-rows.ts), or another app with a YouTube video's address, taken from the shell once: ['watch', the video's id,
+ * where it plays from (s)], ['page', the row's key], or null (none, or a shell without them) */
 function homeLink(): string[] | null {
     var shell = android();
     var link = (shell && shell.homeLink ? shell.homeLink() : '').split(' ');
+    if (link[0] === 'link') {
+        return launchedLink({ contentTarget: link[1] });
+    }
     return link[1] && (link[0] === 'watch' || link[0] === 'page') ? link : null;
 }
 
@@ -2876,11 +2974,12 @@ function rowSection(key: string): string {
     return key === 'subscriptions' || key === 'home' ? key : '';
 }
 
-/** A row's own section or page opened, as a shortcut to it does (the video playing closed as Back closes it) */
+/** A row's own section or page opened, as a shortcut to it does (the video playing closed as Back closes it); a section
+ * itself, not a page left open over it */
 function openHomeRow(key: string): void {
     var section = rowSection(key);
     if (section) {
-        leaveFor(function () { switchSection(section); }, '');
+        leaveFor(function () { sectionItself(section); }, '');
     } else {
         leaveFor(function () { openPage({ browseId: key }); }, 'row ' + key);
     }
@@ -3071,13 +3170,14 @@ function tryClock(style: string | null): void {
     afterFrame(style === null ? drawClock : drawTried);
 }
 
-/** A video's picture moves over the screen (YouTube's player: shows over it), or the player closed: its old rows are
- * refetched now, not in the video's start (they swap in while it plays; closed: once out of sight) */
+/** A video's picture shows over the screen: its fresh rows waiting are swapped in under it, and its old ones refetched,
+ * now, not in the video's start (they swap in while it plays) */
 function renewRows(): void {
     var view = screen();
-    if (view.cover && view.renewIfOld) {
-        view.renewIfOld();
+    if (view.putFresh) {
+        view.putFresh();
     }
+    renewScreen();
 }
 
 /** Refreshes the screen's rows if old (swapped in once out of sight) */
@@ -3119,7 +3219,7 @@ document.addEventListener('visibilitychange', function () {
 // The Magic Remote's pointer as YouTube's app takes it (core/pointer.ts); Android's mouse input is only swallowed
 ignorePointer();
 if (!android()) {
-    initPointer(pressKey, pointerLayer, updateMenu);
+    initPointer(sendKey, pointerLayer, updateMenu);
 }
 fadeInImages();
 // A failed image leaves its dark frame instead of the broken-image icon
@@ -3181,11 +3281,11 @@ function pressTile(video: Video): void {
         }
     }
     if (prefs().preload && !video.movie) {
-        startSoon(video.id);
+        startSoon(video.id, aheadAt(video));
         // (and the video itself loaded paused and hidden, as on a tile that rested: the start at the release takes
         // it over, its first requests out for as long as the key was down; a hold's menu leaves it as a rest does.
         // After the frame that shows the tile pressed)
-        afterFrame(function () { readyFocused(true); });
+        afterFrame(function () { readyFocused(true, true); });
     }
 }
 
@@ -3209,7 +3309,12 @@ function stagePlaying(): string {
 
 /** The focused tile's picture box (null: none) */
 function focusedFrame(): HTMLElement | null {
-    return screen().el.querySelector('.bd-tile--focused .bd-tile-frame') as HTMLElement | null;
+    return focusedPart('.bd-tile-frame');
+}
+
+/** A part of the focused tile, by its class (null: none) */
+function focusedPart(selector: string): HTMLElement | null {
+    return screen().el.querySelector('.bd-tile--focused ' + selector) as HTMLElement | null;
 }
 
 /** What is open on top, as the keys go (route): a question, a tile menu, the player's panel, the screen's, the logo's
@@ -3251,8 +3356,8 @@ function pressKey(code: number): boolean {
     if (isVotAuthModalOpen() && handleVotAuthKey(code)) {
         return true;
     }
-    // A shortcut acting where it is (Screen off, Subscribe): the screen left as it is, a tile's preview playing on (no
-    // preview stopped, no video made ready: it took the preview's place, starting it over)
+    // A shortcut acting where it is (Screen off, Subscribe), or a key that means nothing here: the screen left as it is, a
+    // tile's preview playing on (no preview stopped, no video made ready: it took the preview's place, starting it over)
     if (staysPut(code)) {
         return route(code);
     }
@@ -3293,59 +3398,71 @@ function pressKey(code: number): boolean {
 }
 setActive({ onKey: pressKey });
 
-/** The key is a shortcut that acts where it is (Screen off, Subscribe / unsubscribe) */
+/** The key is a shortcut that acts where it is (Screen off, Subscribe / unsubscribe), or on the screens a channel or media
+ * key that is none (UNUSED). Of these Stop and Pause end the preview playing or on its way, until a key goes on from
+ * there (issue #20; one pressed before the tile has rested ends none: it comes); Play with none playing is such a key:
+ * the tile's preview comes as at rest */
 function staysPut(code: number): boolean {
     var s = shortcutAt(code, own.busy ? PLAYER : SCREENS);
-    return !!s && (s.action === 'screenOff' || s.action === 'subscribe' || s.action === 'vot');
+    if (s || !UNUSED[code] || own.busy || tv.busy || asking()) {
+        return !!s && (s.action === 'screenOff' || s.action === 'subscribe' || s.action === 'vot');
+    }
+    if (code === KEY.STOP || code === KEY.PAUSE || code === KEY.PLAY_PAUSE && own.previewing) {
+        preview.stop();
+        return true;
+    }
+    return own.previewing || code !== KEY.PLAY && code !== KEY.PLAY_PAUSE;
 }
+
+/** The remote's keys that do nothing on the screens but as shortcuts */
+var UNUSED: { [code: number]: boolean } = {};
+[KEY.CH_UP, KEY.CH_DOWN, KEY.PLAY, KEY.PAUSE, KEY.PLAY_PAUSE, KEY.STOP, KEY.REWIND, KEY.FORWARD, KEY.INFO, KEY.RED, KEY.GREEN, KEY.YELLOW, KEY.BLUE].forEach(function (code) {
+    UNUSED[code] = true;
+});
 
 // OK where holding it means nothing (all but a video tile's menu and what a screen holds: screenHolds) acts as it
 // goes down, not at its release: decided by what has the focus then (ahead of keys.ts, which keeps the hold's press),
 // the press's repeats and release dropped
-var okTaken = '';
-var okAt = 0;
-var okRepeated = false;
-/** The remote's first repeat of a held key comes ~0.5 s after the press, the next every ~0.12 s: an OK later than
- * this (ms) after the one before is a new press (its release was lost: one press at most is taken for a repeat) */
-var OK_FIRST_REPEAT_MS = 800;
-var OK_REPEAT_MS = 400;
 function okFirst(code: number, isUp: boolean): boolean {
     if (code !== KEY.OK) {
         return false;
     }
-    var now = Date.now();
     if (isUp) {
-        var mine = okTaken === 'now';
-        okTaken = '';
         // (also where keys.ts drops the press: its release after a hold was lost)
         unpressTile();
-        return mine;
+        return okReleased() === 'now';
     }
     // A repeat while held: whoever took the press keeps it (a tile menu opened by the hold must not get the repeats)
-    if (okTaken && now - okAt < (okRepeated ? OK_REPEAT_MS : OK_FIRST_REPEAT_MS)) {
-        okAt = now;
-        okRepeated = true;
-        return okTaken === 'now';
+    var by = okHeldBy();
+    if (by) {
+        return by === 'now';
     }
-    okAt = now;
-    okRepeated = false;
     var tile = holdTile();
     if (tile || screenHolds()) {
-        okTaken = 'hold';
+        okTakenBy('hold');
         if (tile) {
             pressTile(tile);
         }
         return false;
     }
-    okTaken = 'now';
+    okTakenBy('now');
+    var now = Date.now();
     pressKey(KEY.OK);
     noteKey(KEY.OK, now);
     return true;
 }
 ['keydown', 'keyup'].forEach(function (type) {
     window.addEventListener(type, function (e: Event) {
-        // (a real text field has the keys: core/keys.ts setTyping)
-        if (!isTyping() && okFirst((e as KeyboardEvent).keyCode, type === 'keyup')) {
+        var code = (e as KeyboardEvent).keyCode;
+        if (isTyping()) {
+            // (a real text field has the keys: core/keys.ts setTyping. An OK down in it is no new press as the field closes)
+            if (code === KEY.OK && type === 'keyup') {
+                okReleased();
+            } else if (code === KEY.OK) {
+                okHeldBy();
+                okTakenBy('now');
+            }
+        } else if (okFirst(code, type === 'keyup')) {
             e.preventDefault();
             e.stopPropagation();
         }
@@ -3355,19 +3472,23 @@ function okFirst(code: number, isUp: boolean): boolean {
 var shell = window as unknown as { bolliKey: BolliKey };
 var shellKey = shell.bolliKey;
 shell.bolliKey = function (code: number, isUp?: boolean, pressed?: boolean) {
+    if (pressed && code === KEY.OK) {
+        // (Android tells a press from a repeat: one before it whose release was lost is over)
+        okReleased();
+    }
     if (!okFirst(code, !!isUp)) {
         shellKey(code, isUp, pressed);
     }
 };
 document.addEventListener('visibilitychange', function () {
-    okTaken = '';
+    okReleased();
     unpressTile();
     if (document.hidden) {
         own.unready();
     }
 });
 // Casting from a phone plays in the app's player (cast.ts); the pairing code comes with a launch or relaunch
-var cast = new Cast(own, pressKey, castPlay);
+var cast = new Cast(own, sendKey, castPlay);
 
 /** Plays a cast video in the app's player over whatever shows, bringing the app to the front. A video already handed
  * to YouTube's player stays there (the app's player could not play it, and the phone resends it when told nothing
@@ -3402,39 +3523,36 @@ function fromOutside(): void {
     preview.stop();
 }
 var startQuery = '';
-function applyDeepLink(params: { contentTarget?: unknown; target?: unknown; contentId?: unknown } | null, cold: boolean): void {
-    if (!cold) {
-        cast.launched(params);
+function parseRelaunchParams(raw: unknown): { contentTarget?: unknown; target?: unknown; contentId?: unknown } | null {
+    if (raw && typeof raw === 'object') {
+        return raw as { contentTarget?: unknown; target?: unknown; contentId?: unknown };
     }
-    var link = parseDeepLink(params);
-    if (!link) {
-        return;
+    if (typeof raw === 'string' && raw.trim()) {
+        try {
+            var parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+                return parsed as { contentTarget?: unknown; target?: unknown; contentId?: unknown };
+            }
+        } catch (e) {}
     }
-    if (link.videoId) {
-        screenWake();
-        fromOutside();
-        tv.stop();
-        own.play(link.videoId, '', '', 0);
-    } else if (link.query) {
-        if (cold) {
-            startQuery = link.query;
-        } else {
-            screenWake();
-            fromOutside();
-            switchSection('search', false, true);
-            (sections.search as SearchView).searchFor(link.query);
-        }
-    }
+    return null;
 }
 var initParams = launchParams(null);
 cast.launched(initParams);
-if (initParams && (initParams.contentTarget || initParams.target || initParams.contentId)) {
-    applyDeepLink(initParams, true);
-}
 // A card or a row's name on the TV's home screen opened the app (Android). At its start: a card's video plays at once;
 // a row's section is shown in the start page's place, a row's page over the start page, once the app is set up (below:
-// before it there is no screen to leave nor to go to). Brought back to the front: the shell calls bolliHomeLink
-var startLink = homeLink();
+// before it there is no screen to leave nor to go to). Brought back to the front: the shell calls bolliHomeLink.
+// Another app's video (webOS: launchedLink; Android: by homeLink) plays as a card's does; not again as the app starts itself anew (restartApp),
+// the launch's parameters still those
+var startLink = homeLink() || (window.performance.navigation.type === 1 ? null : launchedLink(initParams));
+if (!startLink && window.performance.navigation.type !== 1) {
+    var initDeep = parseDeepLink(initParams);
+    if (initDeep && initDeep.videoId) {
+        startLink = ['watch', initDeep.videoId, '0'];
+    } else if (initDeep && initDeep.query) {
+        startQuery = initDeep.query;
+    }
+}
 var startRow = startLink && startLink[0] === 'page' ? startLink[1] : '';
 if (startLink && !startRow) {
     playHomeCard(startLink);
@@ -3444,9 +3562,31 @@ document.addEventListener('webOSRelaunch', function (e) {
     // webOS with handlesRelaunch: true leaves the card behind Home until activated explicitly
     var w = window as unknown as { PalmSystem?: { activate?: () => void } };
     if (w.PalmSystem && w.PalmSystem.activate) {
-        w.PalmSystem.activate();
+        try { w.PalmSystem.activate(); } catch (err) {}
     }
-    applyDeepLink(launchParams((e as CustomEvent).detail), false);
+    var asked = parseRelaunchParams((e as CustomEvent).detail);
+    cast.launched(launchParams(asked));
+    if (!asked) {
+        return;
+    }
+    // (as this launch has it alone: with none of its own, launchParams gives the ones before)
+    var link = launchedLink(asked);
+    if (link) {
+        playHomeCard(link);
+        return;
+    }
+    var deep = parseDeepLink(asked);
+    if (!deep) {
+        return;
+    }
+    if (deep.videoId) {
+        playHomeCard(['watch', deep.videoId, '0']);
+    } else if (deep.query) {
+        screenWake();
+        fromOutside();
+        switchSection('search', false, true);
+        (sections.search as SearchView).searchFor(deep.query);
+    }
 });
 // Keep LG's screensaver away while a video plays (not one that stands: paused, given up on, at its end), and while
 // the screen is off (Screen off: the sound plays on, or the black is wanted as it is)
@@ -3522,9 +3662,14 @@ own.onWatched = function (id, progress, t) {
 /** The video the viewer chose to play in YouTube's player after the app's player offered it ('' if none, or once
  * released) */
 var handedOver = '';
-// Near the end, prefetch the next video (Up next or queue): streams, headers and SponsorBlock segments
-own.onAhead = function (video, kept) {
-    preloadVideo(video.id, video.start || 0, video.channel, kept, !!video.short);
+// Near the end, prefetch the next video (Up next or queue): streams, headers and SponsorBlock segments; first: its
+// start's first SABR answer
+own.onAhead = function (video, kept, first) {
+    if (first) {
+        preloadFirst(video.id, video.start || 0, !!video.short);
+    } else {
+        preloadVideo(video.id, video.start || 0, video.channel, kept, !!video.short);
+    }
 };
 // The Shorts screen left by Back or Left: from the sidebar's entry, or by Left, back to the sidebar (the player's close
 // then draws it)
@@ -3539,9 +3684,10 @@ own.onShort = playShort;
 tv.onStart = function () {
     own.release(true);
 };
-// The app's player started a video: the covered screen's old rows are refetched (YouTube's player: when it shows)
+// The app's player started a video: the covered screen's fresh rows swapped in, its old ones refetched (YouTube's player:
+// when it shows)
 own.onStarted = function (id, channel) {
-    renewRows();
+    own.afterMoving(ROWS_MS, renewRows);
     // The newest video of a subscribed channel started: the channel's dot in Subscriptions goes
     var subs = sections.subscriptions as SubscriptionsView | undefined;
     if (subs) {
@@ -3581,13 +3727,14 @@ own.onPage = function (page) {
 };
 function shownOver(shown: boolean): void {
     clearTimeout(releaseTimer);
-    // The covered screen swaps in fresh rows out of sight (views/videos.ts)
     var view = screen();
     if (view.cover) {
         view.cover(shown);
     }
     if (shown) {
         preview.stop();
+        // (a glide never ends on a page not shown: also where no key came, a phone's video)
+        stopTitle();
         // (nothing stands by under a video: its memory is the player's)
         clearTimeout(neighboursTimer);
         clearTimeout(buildTimer);
@@ -3618,7 +3765,8 @@ function shownOver(shown: boolean): void {
         released = [];
         root.style.display = '';
         updateMenu();
-        renewRows();
+        // (its old rows refetched, swapped in once out of sight: those waiting are not drawn in front of the viewer)
+        renewScreen();
         var waits = parked;
         parked = [];
         waits.forEach(function (look) { look(); });
@@ -3672,6 +3820,10 @@ debugHooks({
 });
 tickClock();
 switchSection(rowSection(startRow) || startPage(), false, true);
+// (a card's or another app's video, asked for above, covers the screen only now there is one: nothing drawn under it)
+if (own.shown) {
+    own.onShown(true);
+}
 // The logo's list names the account; a guest gets "Who's watching?"
 knowAccount();
 updateMenu();
@@ -3682,8 +3834,9 @@ if (startRow && !rowSection(startRow)) {
     (sections.search as SearchView).searchFor(startQuery);
     startQuery = '';
 }
-// The rest of the app's script, where it came as two (core/rest.ts): read once this first screen is in view
-readRest();
+// The rest of the app's script, where it came as two (core/rest.ts): read once this first screen is in view, or read
+// already for the video asked for above
+readRest(!!startLink);
 /** The TV's model configuration (webOS), and its word on whether its screen shows HDR */
 var TV_CONFIG = 'luna://com.webos.service.config/getConfigs';
 var SCREEN_HDR = 'tv.model.supportHDR';

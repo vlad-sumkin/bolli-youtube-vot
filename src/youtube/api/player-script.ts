@@ -314,7 +314,7 @@ function fetchEarly(): void {
     if (!path) {
         return;
     }
-    var got = youtubePage().then(function (w) { return answer(w, 'GET', path as string, null, {}); });
+    var got = youtubePage().then(function (w) { return answer(w, 'GET', path as string, null, {}, false, true); });
     got.then(null, function () { return undefined; });
     early = { path: path, got: got };
 }
@@ -324,7 +324,7 @@ function fetchEarly(): void {
 function scriptAt(w: Window, path: string): Promise<{ status: number; text: string }> {
     var e = early;
     early = null;
-    var got = e && e.path === path ? e.got.then(null, function () { return answer(w, 'GET', path, null, {}); }) : answer(w, 'GET', path, null, {});
+    var got = e && e.path === path ? e.got.then(null, function () { return answer(w, 'GET', path, null, {}, false, true); }) : answer(w, 'GET', path, null, {}, false, true);
     got.then(function (r) {
         if (r.status === 200 && load<string>(PATH_KEY) !== path) {
             save(PATH_KEY, path);

@@ -1,14 +1,14 @@
 // The room this TV's video buffer has, where it has shown it to be less than the engines load (dash.ts, sabr-engine.ts):
-// they then load ahead at most what fits under it, and keep less behind. A TV's own fact, the same whoever watches,
+// they then load ahead at most what fits under it, and keep less behind (webOS 1-2 let go of that themselves). A TV's own fact, the same whoever watches,
 // kept over the app's starts (ROOM_KEY) where the buffer refuses an append (QuotaExceededError: the megabytes it held
 // then). Media put into it found gone again ahead of the playhead (the TV made room by itself: what it holds then), and
-// a refusal during copy-protected playback (its key system's buffers beside it), hold for the run only (learnRoomForRun;
-// the owner's word, 2026-12-08: until such a room is seen sound on the TV, it does not change a big TV's loading for
-// good; the 2017 C7 had a room of 73 MB kept, by what is not known). A decoder failure with much held that does not come again under half of it
-// (own-player.ts roomAnew: tried for that video; once it plays on 30 s, roomPassed) holds for the rest of the run and
-// is never kept (the owner's word, 2026-12-06: a decoder failure is no measure of the buffer, and two of them must not
-// halve a big TV's loading for good). Nothing learned, nothing changes: the engines load as they always have, but on
-// webOS 1-2, whose buffers are small, from OLD_ROOM_MB on (issue #19). A TV
+// a refusal during copy-protected playback (its key system's buffers beside it), hold for the run only (learnRoom's
+// run: until such a room is seen sound on the TV, it does not change a big TV's loading for good; the 2017 C7 had a
+// room of 73 MB kept, by what is not known). A decoder failure with much held that does not come again under half of
+// it (own-player.ts roomAnew: tried for that video; once it plays on 30 s, roomPassed) holds for the rest of the run
+// and is never kept (a decoder failure is no measure of the buffer, and two of them must not halve a big TV's loading
+// for good). Nothing learned, nothing changes: the engines load as they always have, but on webOS 1-2, whose buffers
+// are small, from OLD_ROOM_MB on (issue #19). A TV
 // with room for SABR_AHEAD_MB, BEHIND_MB and the margin (70 MB; the 2017 C7 refuses at 88-91) loads as before even
 // with its room learned. What a buffer holds is counted erring high (bufferedMb), so a room is never learned too small.
 // Why: a viewer's 2017 HD LG (32LJ600B, webOS 3.9) paused and reloaded every video about 32 s in, and played on by
@@ -21,7 +21,8 @@ import { oldEngine } from '../core/platform.js';
 import { problem } from '../core/problems.js';
 import { forget, load, save } from '../core/store.js';
 import { Format } from '../api/streams.js';
-import { BEHIND_MB, MB } from './engine.js';
+import { BEHIND_MB, Engine, fullBy, MB } from './engine.js';
+import { Pipeline } from './pipeline.js';
 import { note, ranges } from './play-log.js';
 
 var ROOM_KEY = 'youtube.mediaRoom';
@@ -38,13 +39,31 @@ var learned: number | null = null;
 var thisRun = 0;
 var trial = 0;
 
-/** webOS TV 1.x-2.x's room from the start (megabytes; issue #19): the reporter's 2014 webOS 1.4 TV refused an append
- * right after a jump (SyntaxError, its old WebKit's word for a full buffer: 0.1.396 makes room then and learns the
- * room for the run, the net under this) and failed or froze with about 23-30 MB held, while the engines load up to 48
- * MB ahead and 16 behind, sized on the 2017 C7's 88-91. So these TVs load what fits them from their first video on:
- * 12 ahead (at least ALWAYS_AHEAD_S), 6 behind, 6 kept free. Old engines alone (core/platform.ts oldEngine): webOS 3
- * and later and Android tell a full buffer as QuotaExceededError and load as before */
+/** webOS TV 1.x-2.x's room from the start (megabytes; issue #19): 12 ahead (at least ALWAYS_AHEAD_S), where
+ * the engines load up to 48 MB ahead, sized on the 2017 C7's 88-91. Their engine never says
+ * that its buffer is full (oldKeeps). Old engines alone (core/platform.ts oldEngine): webOS 3 and later and Android
+ * tell a full buffer as QuotaExceededError and load as before */
 export var OLD_ROOM_MB = 24;
+/** The sound that engine keeps from the playing segment on, or the picture (megabytes; LG's emulators, 2026-12-23:
+ * webOS 1.2, whose browser has the draft's Media Source, old-mse.js: 2 and 15; webOS 2.0: 6 and 30; a little under
+ * each). What lies behind goes first, by itself; put in more than this, and it lets go of the segments before the
+ * newest one, unsaid: a hole the playhead comes to and stands at. A removal frees nothing there, even remove(0, 20),
+ * so the engines ask none */
+function oldKeeps(sound: boolean): number {
+    return (window as { WebKitMediaSource?: unknown }).WebKitMediaSource ? sound ? 1.9 : 14.5 : sound ? 5.7 : 29;
+}
+
+/** Whether bytes from the playing segment on are more than webOS 1-2 keeps, of the sound or of the picture (less once
+ * a hole showed that this TV keeps less: roomGone). The engines put in the segment right after the playing one whatever
+ * it weighs: the TV keeps both */
+export function oldLetsGo(bytes: number, sound: boolean): boolean {
+    return bytes > (sound ? oldKeeps(true) : oldKeepsMb()) * MB;
+}
+
+/** The megabytes of picture it keeps */
+export function oldKeepsMb(): number {
+    return Math.min(oldKeeps(false), thisRun || Infinity);
+}
 
 /** The video buffer's room in force (megabytes; 0: as much as the engines load) */
 export function roomMb(): number {
@@ -66,25 +85,21 @@ var ROOMY_MB = 70;
  * at all: no sound offers on a guest's video, seen 2026-12-07) */
 export function smallTv(): boolean {
     var room = roomMb();
-    return oldEngine() || room > 0 && room < ROOMY_MB;
+    return room > 0 && room < ROOMY_MB;
 }
 
-/** The room learned (ROOM_KEY, read once; 0: none) */
+/** The room learned (ROOM_KEY, read once; 0: none; none on webOS 1-2 either: what 0.1.406 and before kept there came
+ * of refusals that were no full buffer's, engine.ts OLD_END_S) */
 function learnedMb(): number {
     if (learned === null) {
-        learned = load<number>(ROOM_KEY) || 0;
+        learned = !oldEngine() && load<number>(ROOM_KEY) || 0;
     }
     return learned;
 }
 
-/** At most this many megabytes ahead, an engine's own being mb: mb itself with no room known. under: a room shown but
- * not learned yet (megabytes; an engine's squeeze: learned once the piece refused goes in), the smaller in force */
-export function aheadMb(mb: number, under?: number): number {
+/** At most this many megabytes ahead, an engine's own being mb: mb itself with no room known */
+export function aheadMb(mb: number): number {
     var room = roomMb();
-    if (under && under > 0) {
-        under = Math.max(LEAST_MB, Math.round(under));
-        room = room ? Math.min(room, under) : under;
-    }
     return room ? Math.min(mb, Math.max(LEAST_MB, room - behindIn(room) - Math.min(MARGIN_MB, room * BEHIND_SHARE))) : mb;
 }
 
@@ -96,7 +111,7 @@ var FULL_MB = 90;
  * room (LEAST_MB at the least); mb itself with no room known or one of ROOMY_MB or more, as smallTv and aheadMb have it
  * (sabr-engine.ts: what a seek's landing is given, what a segment by its parts must fit under, what a jump back may
  * leave ahead). Under FULL_MB it had scaled them for any room: the C7's 73 MB took its 40, 84 and 56 MB to 32, 68 and
- * 45, measured on no TV (the owner's word, 2026-12-08: as 0.1.395 there until measured) */
+ * 45, measured on no TV: as 0.1.395 there until measured */
 export function roomShare(mb: number): number {
     var room = roomMb();
     return room && room < ROOMY_MB ? Math.max(LEAST_MB, mb * room / FULL_MB) : mb;
@@ -128,50 +143,54 @@ export function bufferedMb(sb: SourceBuffer, rate: number): number {
     }
 }
 
+/** An append of bytes to track's buffer (video: the picture's) refused with e. Full: it waits for room (track.full; again
+ * once more is trimmed), and what the picture's held then is the TV's room, of an engine that counts it (heldMb; run:
+ * for this run only). Else the engine's failure (onFail), what was thrown told first (fullBy). True: full */
+export function refused(engine: Engine, pipe: Pipeline | null, track: { full: boolean }, e: Error, video: boolean, bytes: number, onFail: (why: string) => void, run?: boolean): boolean {
+    if (!fullBy(engine, pipe, e, video, bytes)) {
+        onFail('media');
+        return false;
+    }
+    // (with what a pace before left in it yet, pace.ts: no measure. That goes now, and the jump off it waits for no more)
+    if (pipe && engine.letPast && engine.letPast(track)) {
+        pipe.waits = false;
+        return true;
+    }
+    if (video && !track.full && engine.heldMb) {
+        learnRoom(engine.heldMb(), 'the buffer refused more' + (run ? ' during copy-protected playback' : ''), run);
+    }
+    return track.full = true;
+}
+
 /** The video buffer took no more than mb (why: how it showed): kept as this TV's room where it is less than the one
- * known */
-export function learnRoom(mb: number, why: string): void {
-    // (nothing read: not a measure)
-    if (!(mb > 0)) {
-        return;
-    }
-    var room = Math.max(LEAST_MB, Math.round(mb));
+ * known. run: by a sign that holds for this run only: media found gone (the TV made room by itself, maybe for something
+ * beside the video) or a refusal during copy-protected playback (its key system's buffers beside it). In force until
+ * the app starts again, never kept: such a room has not been seen sound on a TV, and a big TV's loading is not lowered
+ * for good by it */
+export function learnRoom(mb: number, why: string, run?: boolean): void {
+    // (webOS 1-2: never more than was held, or the engines would put in what pushes the same out again)
+    var room = Math.max(LEAST_MB, oldEngine() ? Math.floor(mb) : Math.round(mb));
     var kept = learnedMb();
-    // (on webOS 1-2 none of OLD_ROOM_MB or more: it changes nothing, and is not told as less loaded)
-    if (kept && kept <= room || oldEngine() && room >= OLD_ROOM_MB) {
+    // (nothing read: not a measure; on webOS 1-2 none of OLD_ROOM_MB or more: it changes nothing, and is not told as
+    // less loaded)
+    if (!(mb > 0) || kept && kept <= room || run && thisRun && thisRun <= room || oldEngine() && room >= OLD_ROOM_MB) {
         return;
     }
-    learned = room;
-    save(ROOM_KEY, room);
-    note('room', room + ' MB: ' + why);
-    problem('info', 'player', 'this TV\'s video buffer takes about ' + room + ' MB (' + why + '): less is loaded ahead');
+    if (run) {
+        thisRun = room;
+    } else {
+        learned = room;
+        save(ROOM_KEY, room);
+    }
+    note('room', room + ' MB' + (run ? ' for this run: ' : ': ') + why);
+    problem('info', 'player', 'this TV\'s video buffer ' + (run ? 'took' : 'takes') + ' about ' + room + ' MB (' + why + '): less is loaded ahead' + (run ? ' until the app starts again' : ''));
 }
 
-/** The video buffer took no more than mb, by a sign that holds for this run only (why): media found gone (the TV made
- * room by itself, maybe for something beside the video) or a refusal during copy-protected playback (its key system's
- * buffers beside it). In force until the app starts again, never kept: such a room has not been seen sound on a TV,
- * and a big TV's loading is not lowered for good by it (the owner's word, 2026-12-08) */
-export function learnRoomForRun(mb: number, why: string): void {
-    // (nothing read: not a measure)
-    if (!(mb > 0)) {
-        return;
-    }
-    var room = Math.max(LEAST_MB, Math.round(mb));
-    var kept = learnedMb();
-    if (kept && kept <= room || thisRun && thisRun <= room || oldEngine() && room >= OLD_ROOM_MB) {
-        return;
-    }
-    thisRun = room;
-    note('room', room + ' MB for this run: ' + why);
-    problem('info', 'player', 'this TV\'s video buffer took about ' + room + ' MB (' + why + '): less is loaded ahead until the app starts again');
-}
-
-/** Media an engine put into the video's buffer found gone ahead of the playhead (at, s), the buffer holding held
- * megabytes: the TV made room by itself. Learned for the run (learnRoomForRun), and told in the play log with what the
- * engine does (how) */
+/** Media an engine put into a buffer found gone ahead of the playhead (at, s): the TV made room by itself. Told in the
+ * play log with what the engine does (how); learned for the run (held: the megabytes left; 0: no measure of its room) */
 export function roomGone(sb: SourceBuffer, at: number, held: number, how: string): void {
-    learnRoomForRun(held, 'media put in found gone ahead of the playhead');
-    note('room', 'the video at ' + at.toFixed(2) + ' gone from the buffer (' + ranges(sb.buffered) + '): ' + how);
+    learnRoom(held, 'media put in found gone ahead of the playhead', true);
+    note('room', 'what lay at ' + at.toFixed(2) + ' gone from the buffer (' + ranges(sb.buffered) + '): ' + how);
 }
 
 /** A room tried for the video playing (megabytes; own-player.ts roomAnew), in force until dropped, or kept for the run */

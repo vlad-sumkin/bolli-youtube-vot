@@ -84,8 +84,8 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
      * given the player (Android before 7.0), none is made */
     private static final long MAKE_MS = 2500;
     /** A request that fails is tried again, RETRY_MS later for each time it has failed (RETRY_MOST_MS at most), for
-     * as long as the picture has media to play; with none left, its RETRIES-th failure on is the player's (as the
-     * page's own engines: player/engine.ts RETRIES) */
+     * as long as the picture has media to play; with none left, its failure after RETRIES tries again is the player's
+     * (as the page's own engines: player/engine.ts RETRIES) */
     private static final int RETRIES = 3;
     private static final long RETRY_MS = 500;
     private static final long RETRY_MOST_MS = 3000;
@@ -223,6 +223,7 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         if (session != null) {
             session.close();
             session = null;
+            picker.session = null;
         }
         if (otf != null) {
             otf.close();
@@ -254,6 +255,9 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
     @Override
     public synchronized void destroy() {
         gone = true;
+        // (a call of the page's that comes after this, the web view not yet destroyed, finds no load: halt and
+        // every call for the video loaded leave the released player alone; a load is not begun: begin)
+        load = 0;
         main.removeCallbacksAndMessages(null);
         if (player != null) {
             player.release();
@@ -400,7 +404,10 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
 
     /** A request's failure: tried again while the picture plays on what is loaded (the player fails it only once that
      * has run out). One refused for its address is told to the page at once, which renews the addresses in place: the
-     * next try takes the new one. No format is left out for a failure: the page picks them */
+     * next try takes the new one. A SABR video's session tells each of its refusals itself, with the hold it puts on
+     * its next try (Sabr.EXPIRED_WAIT_MS), as the page's own engine tells each: refused again soon after a renewal,
+     * the page holds on while enough is loaded and steps down once it runs low (ladder.ts holds). No format is left
+     * out for a failure: the page picks them */
     private final LoadErrorHandlingPolicy onFailure = new LoadErrorHandlingPolicy() {
         @Override
         public FallbackSelection getFallbackSelectionFor(FallbackOptions options, LoadErrorInfo info) {
@@ -419,9 +426,12 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             if (Net.cause(info.exception, Net.Moved.class) != null) {
                 return 0;
             }
-            if (refused(info.exception) == 403) {
+            // (a SABR session's refusal is told by the session, marked so: not here, whatever load is on by now)
+            HttpDataSource.InvalidResponseCodeException no = Net.cause(info.exception, HttpDataSource.InvalidResponseCodeException.class);
+            if (no != null && no.responseCode == 403 && !Sabr.TOLD.equals(no.responseMessage)) {
+                int of = load;
                 main.post(() -> {
-                    if (load != 0 && !staleTold) {
+                    if (of != 0 && load == of && !staleTold) {
                         stale = staleTold = true;
                         tell();
                     }
@@ -539,7 +549,7 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         long length = player.getDuration();
         long position = indexing ? indexingAtMs : player.getCurrentPosition();
         if (session != null) {
-            session.at(position, player.isPlaying() ? player.getPlaybackParameters().speed : 0, loading.behindUs());
+            session.at(position, player.getPlaybackParameters().speed, player.isPlaying(), player.getPlayWhenReady(), loading.behindUs());
         }
         // A live stream that has ended is over once the picture is at its last sample. The player, told a day's
         // length, would run its time on past that with nothing to show (it ends by the length alone): it is stood
@@ -638,6 +648,9 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
 
     /** A load of the page's (native.ts: VideoShell.load) */
     private void begin(String json) {
+        if (gone) {
+            return;
+        }
         JSONObject o;
         try {
             o = new JSONObject(json);
@@ -665,7 +678,11 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
         close();
         loading.holdUs = 0;
         loading.held = false;
-        loading.mostUs = 0;
+        // (Settings › Speed › Video buffer: a guest's and a protected video loaded as far ahead as the page's own
+        // engines load them (dash.ts AHEAD, drm-engine.ts AHEAD_S), or further where it says, as they do; the
+        // account's as far as their session says, a live stream's as its index)
+        long aheadUs = Math.round(o.optDouble("ahead", 0) * 1000000);
+        loading.mostUs = Math.max(Loading.AHEAD_MS * 1000L, aheadUs);
         width = height = 0;
         failure = null;
         stale = staleTold = decoderTold = false;
@@ -711,9 +728,18 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             } else {
                 // A video: by its formats' addresses, or the account's streams (SABR) asked of their session (Sabr,
                 // SabrSource), by the same description, readers and loading, only as far ahead as its server sends
-                Sabr asked = sabr != null ? new Sabr(agent, sabr, v.get(o.getInt("v")), a.get(o.getInt("a")), startUs / 1000, this) : null;
+                Sabr asked = sabr != null ? new Sabr(agent, sabr, v.get(o.getInt("v")), a.get(o.getInt("a")), startUs / 1000, aheadUs, this, () -> main.post(() -> {
+                    // (each refusal the session holds its lanes for: the page renews the streams, or holds on)
+                    if (load == of) {
+                        stale = staleTold = true;
+                        tell();
+                    }
+                })) : null;
                 session = asked;
-                loading.mostUs = asked != null ? Sabr.READAHEAD_US : 0;
+                picker.session = asked;
+                if (asked != null) {
+                    loading.mostUs = asked.mostUs;
+                }
                 from = asked != null ? () -> new SabrSource(asked, this) : requests;
                 readers = heads(of, startUs, asked);
             }
@@ -1003,6 +1029,14 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             });
         }
 
+        /** A tile rests whose video plays from url: the connection opened (Net.near) */
+        @JavascriptInterface
+        public void near(String url, String k) {
+            if (key.equals(k)) {
+                new Thread(() -> Net.near(url, agent), "bolli-near").start();
+            }
+        }
+
         @JavascriptInterface
         public void load(String json) {
             main.post(() -> begin(json));
@@ -1065,7 +1099,13 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
 
         @JavascriptInterface
         public void speed(double rate) {
-            whileLoaded(() -> player.setPlaybackParameters(new PlaybackParameters((float) rate)));
+            whileLoaded(() -> {
+                player.setPlaybackParameters(new PlaybackParameters((float) rate));
+                // (a SABR session's requests name the rate, and its playhead runs on by it: told now, not at the next report)
+                if (session != null) {
+                    tell();
+                }
+            });
         }
 
         @JavascriptInterface
@@ -1130,17 +1170,22 @@ public final class NativeVideo implements MainActivity.Extra, Ranged.Table {
             answer.done.countDown();
         }
 
-        /** New streams for the live stream playing by the account's (SABR: their address, config and client, as load
-         * takes them): on from where it stopped for the old ones */
+        /** New streams for the video or live stream playing by the account's (SABR: their address, config and client,
+         * as load takes them): on from where it stopped for the old ones, all that is loaded kept */
         @JavascriptInterface
         public void renewed(String sabr, String k) {
             whileLoaded(() -> {
                 SabrLive by = liveSession;
-                if (!key.equals(k) || by == null) {
+                Sabr asked = session;
+                if (!key.equals(k) || by == null && asked == null) {
                     return;
                 }
                 try {
-                    by.renew(new JSONObject(sabr));
+                    if (by != null) {
+                        by.renew(new JSONObject(sabr));
+                    } else {
+                        asked.renew(new JSONObject(sabr));
+                    }
                 } catch (JSONException | RuntimeException e) {
                     // (what the page sent cannot be read: the session as it was, the address still refused)
                     return;

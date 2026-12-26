@@ -17,7 +17,7 @@ var ESCAPE = 27;
  * (ms; on the emulators it showed within 0.3 s of the field's focus) */
 var OPENING_MS = 500;
 /** The OK that opened the field still held: its repeats (Enter, the same key code on a TV) are not Enter until it is
- * let go, this long at most (ms; the TV's keyboard may take its release) */
+ * let go, or none has come for this long (ms; the TV's keyboard may take its release) */
 var HELD_MS = 1500;
 
 /** Whether the device brings a keyboard of its own to a text field that takes the focus: the TV's does by itself,
@@ -42,8 +42,8 @@ export class TvField {
     /** It has the focus and the keys now, since enteredAt (ms) */
     active = false;
     private enteredAt = 0;
-    /** OK was down as the field opened, not let go since (HELD_MS) */
-    private okHeld = false;
+    /** OK was down as the field opened, not let go since: when a key down of it last came (HELD_MS; 0: let go) */
+    private heldAt = 0;
     /** The text in the field changed (typed on the TV's keyboard, a phone, a plugged-in keyboard) */
     onText: (text: string) => void = function () { return undefined; };
     /** Enter in the field: the text handed over (the field left first) */
@@ -71,7 +71,7 @@ export class TvField {
         input.addEventListener('blur', function () { self.leave(); });
         input.addEventListener('keyup', function (e: KeyboardEvent) {
             if (e.keyCode === ENTER) {
-                self.okHeld = false;
+                self.heldAt = 0;
             }
         });
         document.addEventListener('keyboardStateChange', function (e: Event) {
@@ -88,7 +88,7 @@ export class TvField {
         var input = this.input;
         this.active = true;
         this.enteredAt = Date.now();
-        this.okHeld = heldKey() === ENTER;
+        this.heldAt = heldKey() === ENTER ? this.enteredAt : 0;
         input.value = text;
         setShown(this.shown, false);
         setShown(input, true);
@@ -146,10 +146,12 @@ export class TvField {
     /** A key while the field has them: Enter hands the text over, Back (Esc) comes back to the app's keyboard; any other
      * is the field's (false) */
     key(code: number): boolean {
-        if (code === ENTER && this.okHeld && Date.now() - this.enteredAt < HELD_MS) {
-            return true;
-        }
         if (code === ENTER) {
+            var now = Date.now();
+            if (now - this.heldAt < HELD_MS) {
+                this.heldAt = now;
+                return true;
+            }
             this.leave();
             this.onDone();
         } else if (code === KEY.BACK || code === ESCAPE) {

@@ -63,6 +63,18 @@ git merge --no-commit --no-ff "${TARGET_REF}"
 MERGE_RC=$?
 set -e
 
+MERGE_HEAD_FILE="$(git rev-parse --git-path MERGE_HEAD)"
+EXPECTED_COMMIT="$(git rev-parse "${TARGET_REF}^{commit}")"
+if [[ ! -f "$MERGE_HEAD_FILE" ]]; then
+    echo "Error: git merge did not create MERGE_HEAD (exit ${MERGE_RC}); aborting." >&2
+    exit 1
+fi
+ACTUAL_MERGE_HEAD="$(tr -d '[:space:]' < "$MERGE_HEAD_FILE")"
+if [[ "$ACTUAL_MERGE_HEAD" != "$EXPECTED_COMMIT" ]]; then
+    echo "Error: MERGE_HEAD (${ACTUAL_MERGE_HEAD}) does not match ${TARGET_REF} (${EXPECTED_COMMIT}); aborting." >&2
+    exit 1
+fi
+
 if [[ $MERGE_RC -ne 0 ]]; then
     while IFS= read -r conflict_file; do
         [[ -z "$conflict_file" ]] && continue
@@ -119,6 +131,7 @@ data["mediumLargeIcon"] = "icon-yt-115.png"
 data["largeIcon"] = "icon-yt-130.png"
 data["extraLargeIcon"] = "icon-yt-192.png"
 data["iconColor"] = "#ffffff"
+data["handlesRelaunch"] = True
 open(path, "w", encoding="utf-8").write(json.dumps(data, indent=4) + "\n")
 PY
 git add apps/bolli-youtube/appinfo.json

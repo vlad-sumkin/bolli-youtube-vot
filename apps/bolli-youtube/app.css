@@ -27,11 +27,22 @@
 .by-player-poster--round { border-radius: 12px; }
 .by-player-frame { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background-repeat: no-repeat; }
 .by-player-cover--out { opacity: 0; -webkit-transition: opacity .3s ease; }
-/* The clock in a top corner while a video plays (Settings › Clock in videos), under the side panels */
-.by-video-clock { position: absolute; z-index: 1; display: none; white-space: nowrap; }
-.by-player--clock-left .by-video-clock, .by-player--clock-right .by-video-clock { display: block; }
+/* The clock in a top corner while a video plays (Settings › Clock in videos), under the side panels; when the video ends
+   under it (End time under the clock) */
+.by-video-corner { position: absolute; z-index: 1; display: none; white-space: nowrap; }
+.by-player--clock-left .by-video-corner, .by-player--clock-right .by-video-corner { display: block; }
+.by-player--clock-right .by-video-corner { text-align: right; }
+.by-video-clock { position: relative; display: inline-block; vertical-align: top; }
+.by-video-ends { display: table; }
+.by-player--clock-right .by-video-ends { margin-left: auto; }
+.by-video-ends--none { display: none; }
+.by-video-end { position: relative; display: inline-block; vertical-align: middle; }
+.by-video-word { vertical-align: middle; }
+.by-video-sign { display: none; width: 1.15em; height: 1.15em; -webkit-margin-start: -1px; -webkit-margin-end: 5px; vertical-align: middle; }
+.by-video-ends--sign .by-video-sign { display: inline-block; }
+.by-video-ends--sign .by-video-word { display: none; }
 /* Shown only with the controls: a layer of its own, put away by by-standby with them as theirs is (nothing drawn anew) */
-.by-player--clock-bar .by-video-clock { will-change: transform; }
+.by-player--clock-bar .by-video-corner { will-change: transform; }
 
 /* Toasts (ui/toast.ts), over everything (YouTube's TV app too): they fade in and out */
 .by-toast { position: absolute; z-index: 60; white-space: nowrap; visibility: hidden; opacity: 0;
@@ -161,7 +172,6 @@
 .by-settings-middle > .by-settings-list { position: absolute; left: 0; right: 0; top: 0; }
 .by-settings-count { float: right; }
 .by-settings-name, .by-settings-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.by-settings-value:empty { display: none; }
 .by-settings-body { position: relative; text-align: center; }
 /* The right side shows the parts of the focused setting's kind: a picture, the steps to link a phone and the TV code;
    empty texts take no room */
@@ -180,6 +190,10 @@
 .by-settings-choices { position: relative; overflow: hidden; }
 .by-settings-scroll { position: relative; }
 .by-question { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; z-index: 20; text-align: center; }
+/* webOS 1's engine keeps these two's layer once they are hidden (core/dom.ts setShown), with nothing drawn in it: the
+   whole app black under it, its keys still working, until the app is closed (issue #48, seen in LG's webOS 1.2
+   emulator). There they leave the display; by-old-engine: promise.js, webOS 1 and 2 alone */
+.by-old-engine .by-question[style*="visibility: hidden"], .by-old-engine .by-chatset[style*="visibility: hidden"] { display: none; }
 /* Screen off: over everything, the player, YouTube's and the toasts too (ui/screen-off.ts); its effects' looks */
 .by-screen-off { position: fixed; left: 0; top: 0; width: 1280px; height: 720px; z-index: 70; overflow: hidden; }
 .by-screen-off > * { position: absolute; left: 0; width: 1280px; }
@@ -272,6 +286,8 @@
    show beside it, over the picture: their place there is the theme's, themes/youtube.css) */
 .by-player--sizing .by-watch-dim, .by-player--sizing .by-watch-body { visibility: hidden; }
 .by-player--watch.by-player--sizing .vod-subtitles { display: block; z-index: 1; }
+/* (the subtitles' colours over the menu they were opened from: .by-panel, 30) */
+.by-player > .by-colours { z-index: 31; }
 /* A live stream's chat (player/chat-view.ts): shown while the player is marked by-player--chat, not under the watch
    page; its newest messages at the bottom, older ones cut at the top */
 .by-chat { position: absolute; overflow: hidden; display: none; }
@@ -344,6 +360,8 @@
 /* Settings › Subtitles' "More languages" (ui/language-picker.ts): over Settings, the typed text, the languages that
    match left of the keyboard */
 .by-langs { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; z-index: 5; }
+/* (over a video: a subtitle colour's code typed, over the colours' page (31)) */
+.by-langs--video { z-index: 32; }
 .by-langs-title, .by-langs-field, .by-langs-list, .by-langs-keys { position: absolute; }
 .by-langs-item { position: relative; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .by-langs-none { position: absolute; left: 0; top: 0; }
@@ -499,9 +517,11 @@
 .by-player.by-player--shorts .osd-head, .by-player.by-player--shorts .osd-now, .by-player.by-player--shorts .osd-meta,
 .by-player.by-player--shorts .osd-text, .by-player.by-player--shorts .osd-next, .by-player.by-player--shorts .osd-message { display: none; }
 .by-player.by-player--shorts .osd-bar { width: auto; }
-.by-player.by-player--shorts .by-video-clock, .by-player.by-player--shorts .by-paid-row,
+.by-player.by-player--shorts .by-video-corner, .by-player.by-player--shorts .by-paid-row,
 .by-player.by-player--shorts > .by-loader { display: none; }
 .by-player.by-player--shorts .vod-subtitles { left: 397px; right: 485px; bottom: 72px; }
+/* (their size or colours being chosen: beside the page, 540 px) */
+.by-player.by-player--shorts.by-player--sizing .vod-subtitles { right: 552px; }
 .by-shorts { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; }
 /* (the loading sign while Down waits for more Shorts on the last one: in the box's middle) */
 .by-player--shorts > .by-loader-spin { left: 596px; top: 360px; }
@@ -712,3 +732,26 @@
    picture a block (issue #15: "very pixelated/blocky" at Standard, a 320 px picture on a 528 px tile; seen in the
    emulator at every size): scaled smooth there */
 .bd-nofit .bd-tile-img, .bd-nofit .by-channel-banner { image-rendering: auto; }
+
+/* Settings › Speed › Slide animations off (ui/theme.ts applySlides; issue #41): what slides or grows as the focus moves is at its
+   place at once, one frame drawn instead of some fifteen. Everything with a transition of a transform is here, but what
+   moves by itself: the loading sign's parts and the clock's hands; and what only fades beside a slide, which would
+   show for a moment at the place just left or be drawn on for its whole fade: the open rail's names, the watch page's
+   top, controls, rows and dimming, the comments' dimming, a channel's banner and top (tests/youtube-slides.test.mjs holds the list). A chat line's own
+   fade stays. Between two Shorts nothing slides then either (player/shorts.ts step) */
+.by-app--still .bd-stage, .by-app--still .bd-page-content, .by-app--still .bd-row-strip, .by-app--still .bd-tile-frame, .by-app--still .bd-menu-drop,
+.by-app--still .bd-search-content, .by-app--still .bd-key,
+.by-app--still .by-rail-shade, .by-app--still .by-rail-slide, .by-app--still .by-rail-item, .by-app--still .by-clock,
+.by-app--still .by-feed-top, .by-app--still .by-search-mic, .by-app--still .by-search-bar,
+.by-app--still .by-heading, .by-app--still .by-page-buttons, .by-app--still .by-channel-head, .by-app--still .by-channel-rows,
+.by-app--still .by-subs-rows, .by-app--still .by-subs-head, .by-app--still .by-subs-strip, .by-app--still .by-subs-items,
+.by-app--still .by-subs-column, .by-app--still .by-subs-rule,
+.by-app--still .by-library-rows, .by-app--still .by-library-head, .by-app--still .by-library-strip,
+.by-app--still .by-settings-list, .by-app--still .by-who-row, .by-app--still .by-who-picture,
+.by-app--still .by-watch-body, .by-app--still .by-watch-button, .by-app--still .by-watch-sound-fill, .by-app--still .by-watch-sound-at,
+.by-app--still .by-panel-list, .by-app--still .by-list-panel-items, .by-app--still .by-comments-list, .by-app--still .by-chapters-strip,
+.by-app--still .by-chat, .by-app--still .by-volume-fill,
+.by-app--still .by-rail-label, .by-app--still .by-rail-divider, .by-app--still .by-watch-top, .by-app--still .by-watch-controls,
+.by-app--still .by-watch-related .bd-row, .by-app--still .by-watch-dim, .by-app--still .by-comments-dim,
+.by-app--still .by-channel-banner, .by-app--still .by-channel-top { -webkit-transition: none !important; }
+.by-app--still .by-chat--faded { -webkit-transition: opacity .6s ease !important; }

@@ -104,11 +104,16 @@ final class HomeCards {
                 .setClassName(c, MainActivity.class.getName());
     }
 
-    /** What a card's or a row's intent asks ("watch <id> <seconds>", "page <key>"), or null for another */
+    /** What a card's or a row's intent asks ("watch <id> <seconds>", "page <key>"), or another app's with an address of
+     * its own ("link <address>": a YouTube video's, the youtube flavour's manifest; the page reads it, cast.ts
+     * launchedLink), or null for one without */
     static String linkOf(Intent intent) {
         Uri u = intent == null ? null : intent.getData();
-        if (u == null || !LINK.equals(u.getScheme())) {
+        if (u == null) {
             return null;
+        }
+        if (!LINK.equals(u.getScheme())) {
+            return "link " + u;
         }
         if ("page".equals(u.getHost())) {
             String key = u.getQueryParameter("id");

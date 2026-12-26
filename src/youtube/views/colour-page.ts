@@ -16,6 +16,10 @@
 // Speed: built once; a key moves the focus (two class changes) or the slider's mark (a transform); the shades are
 // recoloured in the frame after a press of its own, and only once a held key stops; the app shows the colour in the
 // frame after (a press of its own) or once the keys rest (one after another: ui/colours.ts holdRest).
+// The subtitles' colours (Settings › Language & subtitles › Subtitle colours, and over a video from the player's
+// Subtitles › Colours) are this page too: tabs Text, Background, Outline, each with a second slider, Transparency (5 % a
+// press, shown as it moves; stored after a press of its own, else once the keys rest: ui/caption-look.ts), and Reset beside the code's
+// button; shown on a sample over a bright picture and a dark one (views/colour-models.ts), or on the video's own.
 // Styled by themes/<id>.css (by-colours: dark and neutral on every look, on purpose, so it reads whatever colours are
 // tried: tools/light_theme.mjs OVER).
 
@@ -23,10 +27,11 @@ import { fitImg, h, setShown, setText, toggleClass, translate } from '../core/do
 import { tr } from '../core/i18n.js';
 import { KEY } from '../core/keys.js';
 import { holding, takesPointer } from '../core/pointer.js';
-import { autoTextNow, background, inputGrey, isLight, LookPart, lookPart, ownText, SAME, setLookPart, SIDEBAR_STYLES, SIGN_PARTS, STYLES, styleCss, textOn, tryLook,
+import { autoTextNow, background, highlightNow, inputGrey, isLight, LookPart, lookPart, ownText, SAME, setLookPart, SIDEBAR_STYLES, SIGN_PARTS, STYLES, styleCss, textOn, tryLook,
     YOUTUBE_DARK, YOUTUBE_LIGHT, YOUTUBE_RED } from '../ui/theme.js';
 import { SIGN_COLOURS } from '../ui/highlight.gen.js';
 import { prefs, setPref } from '../api/prefs.js';
+import { CaptionPart, captionColour, captionPaint, captionValue, tryCaption } from '../ui/caption-look.js';
 import { holdRest, holdStep, isColour, mainColours, shade, SHADE_L, SHADE_S, shadeOf, typedColour } from '../ui/colours.js';
 import { APP_COLOR, homeColor, homeLogoPicture, setHomeColor } from '../ui/home-screen.js';
 import { logo } from '../ui/logo.js';
@@ -36,8 +41,8 @@ import { PROBLEM, toast } from '../ui/toast.js';
 import { ColourModels, ModelKind } from './colour-models.js';
 import { signSays } from './sign-preview.js';
 
-/** What the page sets: the look's colours, or the home screen tile's */
-export type ColourMode = 'look' | 'tile';
+/** What the page sets: the look's colours, the home screen tile's, or the subtitles' */
+export type ColourMode = 'look' | 'tile' | 'captions';
 
 /** A named colour: its value ('' its part's own), its name; same: drawn as "the same as the background" (striped) */
 interface Named {
@@ -64,6 +69,16 @@ interface Part {
     /** Its colours where it has several, chosen one by one in the styles' place (the loading sign's): the other rows work
      * on the one at */
     slots?: Slots;
+    /** How see-through it is, 0 solid to 100 (the subtitles'): as shown, and changing it (shown at once; stored by keep) */
+    clear?: Clear;
+}
+
+/** A part's transparency, and its Reset (colour and transparency as the stylesheet's) */
+interface Clear {
+    get: () => number;
+    to: (percent: number) => void;
+    keep: () => void;
+    reset: () => void;
 }
 
 /** A part's colours chosen one by one: how many it has now (one: no row for them), its name for them, the one the page
@@ -123,11 +138,6 @@ function lookPartOf(part: LookPart, name: string, named: () => Named[], own: () 
 /** The inputs' and buttons' own colour: YouTube's grey on its page (dark or light) */
 function ownGrey(): string {
     return inputGrey(isLight(background()));
-}
-
-/** The highlight in force (YouTube's: white on a dark page, black on a light one) */
-function highlightNow(): string {
-    return lookPart('highlight') || ownText(isLight(background()));
 }
 
 /** A value of the player's parts as a colour: 'highlight' the highlight's, 'background' the background's, '' own's */
@@ -230,6 +240,65 @@ function colourParts(): Part[] {
     ];
 }
 
+/** One of the subtitles' parts (ui/caption-look.ts), its named colours; draw: shows them as they are now. A colour
+ * for a part that is not there at all (the outline at first) makes it solid */
+function captionPart(part: CaptionPart, name: string, named: Named[], draw: () => void): Part {
+    // (the slider's, shown and not stored yet; null: none, so nothing here goes over what was set elsewhere meanwhile)
+    var stepped: number | null = null;
+    var clearNow = function (): number { return stepped === null ? captionPaint(part).clear : stepped; };
+    var show = function (value: string | null): void {
+        tryCaption(part, value);
+        draw();
+    };
+    var solid = function (value: string): string { return captionValue(value, clearNow() < 100 ? clearNow() : 0); };
+    return {
+        name: name,
+        named: function () { return named; },
+        model: 'captions',
+        get: function () { return captionPaint(part).color; },
+        shown: captionColour,
+        set: function (value) {
+            setPref(part, solid(value));
+            stepped = null;
+            show(null);
+        },
+        tryOn: function (value) { show(value === null ? null : solid(value)); },
+        clear: {
+            get: clearNow,
+            to: function (percent) {
+                stepped = percent;
+                show(captionValue(captionPaint(part).color, percent));
+            },
+            keep: function () {
+                // (stepped and back again: nothing chosen)
+                if (stepped !== null && stepped !== captionPaint(part).clear) {
+                    setPref(part, captionValue(captionPaint(part).color, stepped));
+                }
+                stepped = null;
+            },
+            reset: function () {
+                stepped = null;
+                setPref(part, '');
+                show(null);
+            }
+        }
+    };
+}
+
+/** The subtitles' colours: their text's, their background's, their outline's */
+function captionParts(draw: () => void): Part[] {
+    var white = { value: '#ffffff', name: tr('White') };
+    var black = { value: '#000000', name: tr('Pure black') };
+    var same = { value: 'highlight', name: tr('Same as highlight'), same: true };
+    var yellow = { value: '#ffeb3b', name: tr('Yellow') };
+    var dark = [black, white, same, { value: '#212121', name: '' }, { value: '#0d2a5c', name: tr('Blue') }, yellow];
+    return [
+        captionPart('captionText', tr('Text'), [white, black, same, yellow, { value: '#4dd0e1', name: '' }, { value: '#81c784', name: tr('Green') }], draw),
+        captionPart('captionBack', tr('Background'), dark, draw),
+        captionPart('captionLine', tr('Outline'), dark, draw)
+    ];
+}
+
 function tilePart(preview: (color: string) => void): Part {
     return {
         name: tr('Tile colour'),
@@ -250,12 +319,15 @@ var STYLE = 2;
 var RECENT = 3;
 var SLIDER = 4;
 var SHADES = 5;
-var CODE = 6;
+var CLEAR = 6;
+var CODE = 7;
 
 /** The colours set lately that are kept */
 var RECENT_MAX = 5;
 /** The slider's track (layout px): its mark moves along it */
 var TRACK_PX = 460;
+/** A press on the Transparency slider (%) */
+var CLEAR_STEP = 5;
 
 /** A swatch: its element, the value it sets, its name ('' none: a colour said by its code) */
 interface Swatch {
@@ -292,6 +364,12 @@ export class ColourPage {
     private mark: HTMLElement;
     private degrees: HTMLElement;
     private boxes: HTMLElement[] = [];
+    /** The Transparency slider's value, its track, the colour on it and its mark; Reset beside the code */
+    private clearText: HTMLElement;
+    private clearTrack: HTMLElement;
+    private clearFill: HTMLElement;
+    private clearMark: HTMLElement;
+    private reset: HTMLElement;
     private code: HTMLElement;
     private nowSwatch: HTMLElement;
     private nowText: HTMLElement;
@@ -320,10 +398,25 @@ export class ColourPage {
     /** The loading sign's colour last tried, its parts moved for (models.turn) */
     private signTried: string | null = null;
     private done: () => void = function () { return undefined; };
+    /** Drawing what the subtitles' colours are over (null: the page's own sample over the app) */
+    private over: (() => void) | null = null;
+    private mode: ColourMode = 'look';
 
-    /** parent: Settings' element; typing: its page for typed text (made on first use) */
-    constructor(parent: HTMLElement, private typing: () => TextPage) {
+    /** The page a code is typed on, made on first use: Settings' (typing), else this page's own (ownTyping, which then
+     * takes its keys through it) */
+    private typing: () => TextPage;
+    private ownTyping: TextPage | null = null;
+
+    /** parent: Settings' element (or the player's); typing: its page for typed text, which it hands the keys itself */
+    constructor(parent: HTMLElement, typing?: () => TextPage) {
         var self = this;
+        this.typing = typing || function () {
+            if (!self.ownTyping) {
+                self.ownTyping = new TextPage(parent);
+                toggleClass(self.ownTyping.el, 'by-langs--video', true);
+            }
+            return self.ownTyping;
+        };
         // (the models' window under the page)
         this.models = new ColourModels(parent);
         var el = this.el = h('div', 'by-colours');
@@ -341,7 +434,7 @@ export class ColourPage {
         this.logoGroup = groups.appendChild(h('div', 'by-colours-group')) as HTMLElement;
         this.logoGroup.appendChild(h('div', 'by-colours-label', tr('From your logo')));
         this.logoBox = this.logoGroup.appendChild(h('div', 'by-colours-swatches')) as HTMLElement;
-        this.styleGroup = el.appendChild(h('div', 'by-colours-group')) as HTMLElement;
+        this.styleGroup = el.appendChild(h('div', 'by-colours-group by-colours-group--style')) as HTMLElement;
         this.styleLabel = this.styleGroup.appendChild(h('div', 'by-colours-label', tr('Style'))) as HTMLElement;
         this.styleBox = this.styleGroup.appendChild(h('div', 'by-colours-styles')) as HTMLElement;
         this.recentGroup = el.appendChild(h('div', 'by-colours-group')) as HTMLElement;
@@ -356,8 +449,15 @@ export class ColourPage {
         for (var i = 0; i < SHADE_S.length * SHADE_L.length; i++) {
             this.boxes.push(grid.appendChild(h('div', 'by-colours-shade')) as HTMLElement);
         }
+        var clear = el.appendChild(h('div', 'by-colours-clear')) as HTMLElement;
+        var clearName = clear.appendChild(h('div', 'by-colours-slider-name', tr('Transparency'))) as HTMLElement;
+        this.clearText = clearName.appendChild(h('span', 'by-colours-degrees')) as HTMLElement;
+        this.clearTrack = clear.appendChild(h('div', 'by-colours-track by-colours-track--clear')) as HTMLElement;
+        this.clearFill = this.clearTrack.appendChild(h('div', 'by-colours-track-fill')) as HTMLElement;
+        this.clearMark = this.clearTrack.appendChild(h('div', 'by-colours-mark')) as HTMLElement;
         var foot = el.appendChild(h('div', 'by-colours-foot')) as HTMLElement;
         this.code = foot.appendChild(h('div', 'by-colours-code', tr('Type a colour code'))) as HTMLElement;
+        this.reset = foot.appendChild(h('div', 'by-colours-code by-colours-reset', tr('Reset'))) as HTMLElement;
         this.nowSwatch = foot.appendChild(h('div', 'by-colours-now')) as HTMLElement;
         this.nowText = foot.appendChild(h('div', 'by-colours-now-text')) as HTMLElement;
         parent.appendChild(el);
@@ -391,8 +491,9 @@ export class ColourPage {
                 self.row = SHADES;
                 self.c = b % SHADE_S.length;
                 self.r = Math.floor(b / SHADE_S.length);
-            } else if (self.code.contains(target)) {
+            } else if (self.code.contains(target) || self.reset.contains(target)) {
                 self.row = CODE;
+                self.at = self.reset.contains(target) ? 1 : 0;
             } else {
                 return null;
             }
@@ -402,14 +503,18 @@ export class ColourPage {
     }
 
     /** Opens it on the colours of mode, the focus on the first tab (Background; the tile's colour: on the colour set);
-     * done: closed */
-    open(mode: ColourMode, done: () => void): void {
+     * done: closed; over: the subtitles' colours over a video, drawing them on its own (none: on the page's sample) */
+    open(mode: ColourMode, done: () => void, over?: () => void): void {
         var self = this;
         this.done = done;
+        this.over = over || null;
+        this.mode = mode;
         this.shown = true;
-        this.parts = mode === 'tile' ? [tilePart(function (color) { self.tile.style.backgroundColor = color; })] : colourParts();
+        this.parts = mode === 'tile' ? [tilePart(function (color) { self.tile.style.backgroundColor = color; })] :
+            mode === 'captions' ? captionParts(over || function () { self.models.dress(); }) : colourParts();
         toggleClass(this.el, 'by-colours--tile', mode === 'tile');
-        setText(this.title, mode === 'tile' ? tr('Tile colour') : tr('Colours'));
+        toggleClass(this.el, 'by-colours--captions', mode === 'captions');
+        setText(this.title, mode === 'tile' ? tr('Tile colour') : mode === 'captions' ? tr('Subtitle colours') : tr('Colours'));
         this.tabs.innerHTML = '';
         this.tabEls = mode === 'tile' ? [] : this.parts.map(function (p) {
             return self.tabs.appendChild(h('div', 'by-colours-tab', p.name)) as HTMLElement;
@@ -421,14 +526,18 @@ export class ColourPage {
         }
         // (the logo's colours: another picture's are let go before anything is drawn; the new ones read after the first
         // frame, its picture decoded then)
-        var picture = mode === 'tile' ? homeLogoPicture() : logo();
+        // (the subtitles': none)
+        var picture = mode === 'tile' ? homeLogoPicture() : mode === 'captions' ? this.logoOf : logo();
         var read = picture !== this.logoOf;
         if (read) {
             this.logoColours = [];
             this.logoOf = picture;
         }
         this.row = SHADES;
-        this.models.open();
+        // (over a video: none of its models, no window kept ready for one)
+        if (!over) {
+            this.models.open();
+        }
         this.toPart(0);
         // (the focus on the first tab, Background: what to colour is chosen first; the tile's one colour: on it)
         if (mode === 'tile') {
@@ -448,11 +557,15 @@ export class ColourPage {
             return;
         }
         this.shown = false;
+        if (this.ownTyping) {
+            this.ownTyping.close();
+        }
         clearTimeout(this.restTimer);
         cancelAnimationFrame(this.frame);
         cancelAnimationFrame(this.filling);
         this.frame = 0;
         this.filling = 0;
+        this.keepClear();
         this.parts.forEach(function (p) {
             p.tryOn(null);
             if (p.styles) {
@@ -465,10 +578,13 @@ export class ColourPage {
     }
 
     layer(): HTMLElement | null {
-        return this.shown ? this.el : null;
+        return this.ownTyping && this.ownTyping.layer() || (this.shown ? this.el : null);
     }
 
     onKey(code: number): boolean {
+        if (this.ownTyping && this.ownTyping.shown) {
+            return this.ownTyping.onKey(code);
+        }
         if (code === KEY.BACK) {
             // (from the colours back to the tab: the app as set; on the tabs, or a page without them, closed)
             if (this.row === TABS || !this.tabEls.length) {
@@ -516,9 +632,13 @@ export class ColourPage {
             return true;
         }
         if (way === -1 || way === 1) {
-            if (this.row === SLIDER) {
-                this.hue = (this.hue + way * holdStep(fresh ? 0 : now - this.heldSince) + 360) % 360;
-                this.drawMark();
+            if (this.row === SLIDER || this.row === CLEAR) {
+                if (this.row === SLIDER) {
+                    this.hue = (this.hue + way * holdStep(fresh ? 0 : now - this.heldSince) + 360) % 360;
+                    this.drawMark();
+                } else {
+                    this.stepClear(way);
+                }
                 this.later(rest);
                 return true;
             }
@@ -530,6 +650,8 @@ export class ColourPage {
                 this.c = Math.max(0, Math.min(SHADE_S.length - 1, this.c + way));
             } else if (this.row === QUICK || this.row === RECENT || this.row === STYLE) {
                 this.at = Math.max(0, Math.min(this.list().length - 1, this.at + way));
+            } else if (this.row === CODE && this.parts[this.part].clear) {
+                this.at = way > 0 ? 1 : 0;
             }
         } else if (way) {
             var down = way > 0;
@@ -546,10 +668,13 @@ export class ColourPage {
                     var i = next === STYLE && p.slots ? p.slots.at : next === STYLE && !p.styles ? 0 :
                         this.values(next).indexOf(next === STYLE ? p.styles!.get() : p.get());
                     this.at = i >= 0 ? i : 0;
+                } else if (next === CODE) {
+                    this.at = 0;
                 }
             }
         } else {
-            return true;
+            // (none of its keys: over a video, Play and Pause)
+            return false;
         }
         this.drawFocus();
         this.later(rest);
@@ -560,7 +685,8 @@ export class ColourPage {
      * switch or its colours chosen one by one, as drawn) */
     private nextRow(down: boolean): number {
         for (var row = this.row + (down ? 1 : -1); row >= TABS && row <= CODE; row += down ? 1 : -1) {
-            if (row === TABS ? this.tabEls.length > 0 : row === RECENT ? this.recent.length > 0 : row === STYLE ? this.styles.length > 0 : true) {
+            if (row === TABS ? this.tabEls.length > 0 : row === RECENT ? this.recent.length > 0 : row === STYLE ? this.styles.length > 0 :
+                row === CLEAR ? !!this.parts[this.part].clear : true) {
                 return row;
             }
         }
@@ -585,7 +711,8 @@ export class ColourPage {
             case STYLE: return this.styles[this.at] ? this.styles[this.at].el : this.styleBox;
             case SLIDER: return this.track;
             case SHADES: return this.boxes[this.r * SHADE_S.length + this.c];
-            default: return this.code;
+            case CLEAR: return this.clearTrack;
+            default: return this.at === 1 && this.parts[this.part].clear ? this.reset : this.code;
         }
     }
 
@@ -660,12 +787,14 @@ export class ColourPage {
         if (rest) {
             this.restTimer = setTimeout(function () {
                 if (self.shown) {
+                    self.keepClear();
                     self.drawShades();
                     self.tryFocused();
                 }
             }, rest) as unknown as number;
             return;
         }
+        this.keepClear();
         this.tryFocused();
         this.frame = requestAnimationFrame(function () {
             self.frame = 0;
@@ -673,6 +802,42 @@ export class ColourPage {
                 self.drawShades();
             }
         });
+    }
+
+    /** The Transparency slider a step on: its mark and its value, and the subtitles at it, at once (stored by later: after
+     * a press of its own, else once the keys rest) */
+    private stepClear(way: number): void {
+        var clear = this.parts[this.part].clear!;
+        var from = clear.get();
+        var to = way > 0 ? Math.floor(from / CLEAR_STEP) * CLEAR_STEP + CLEAR_STEP : Math.ceil(from / CLEAR_STEP) * CLEAR_STEP - CLEAR_STEP;
+        to = Math.max(0, Math.min(100, to));
+        if (to !== from) {
+            clear.to(to);
+            this.drawClear(true);
+        }
+    }
+
+    /** The transparency shown stored, where it is another than the one set */
+    private keepClear(): void {
+        this.parts.forEach(function (p) {
+            if (p.clear) {
+                p.clear.keep();
+            }
+        });
+    }
+
+    /** The Transparency slider (none on a page without: the sheet has no place for it): its mark (a transform), its
+     * value in words, and the part's colour on its track (stepped: as it is) */
+    private drawClear(stepped?: boolean): void {
+        var p = this.parts[this.part];
+        if (p.clear) {
+            var at = p.clear.get();
+            translate(this.clearMark, Math.round(at / 100 * TRACK_PX), 0);
+            setText(this.clearText, at >= 100 ? tr('Completely transparent') : at ? at + ' %' : tr('Solid'));
+            if (!stepped) {
+                this.clearFill.style.backgroundColor = p.shown(p.get());
+            }
+        }
     }
 
     /** The app shown in the colour the focus is on (on the styles: the colour set, in the style the focus is on;
@@ -699,6 +864,11 @@ export class ColourPage {
         if (this.row === SLIDER) {
             this.row = SHADES;
             this.drawFocus();
+            return;
+        }
+        if (this.row === CODE && this.focusEl() === this.reset) {
+            this.parts[this.part].clear!.reset();
+            this.fill();
             return;
         }
         if (this.row === CODE) {
@@ -755,6 +925,7 @@ export class ColourPage {
         this.drawSwatches();
         this.drawStyles();
         this.drawShades();
+        this.drawClear();
     }
 
     /** Colour i of the part's several chosen (by a key or a click), as a tab: the square ticked and the focus at once,
@@ -821,10 +992,11 @@ export class ColourPage {
         }
         this.drawMark();
         this.drawShades();
+        this.drawClear();
         // (the foot anew: drawn with the focus, before this part's named colours were here to name the one set)
         this.drawNow();
         // (its model over the app, or none)
-        this.models.show(this.parts[i].model || '');
+        this.models.show(this.over ? '' : this.parts[i].model || '');
         // (another tab: the app shows what is set)
         this.parts.forEach(function (p, n) {
             if (n !== self.part) {
@@ -848,14 +1020,16 @@ export class ColourPage {
             el.style.color = textOn(color);
             return { el: el, value: value, name: name };
         };
+        // (the subtitles have nothing to do with the logo)
+        var logos = this.mode === 'captions' ? [] : this.logoColours;
         this.quickBox.innerHTML = '';
         this.logoBox.innerHTML = '';
         this.recentBox.innerHTML = '';
         this.quick = p.named().map(function (n) {
             // (the sidebar's "Same as background": its own look, striped)
             return swatch(self.quickBox, n.value, !!n.same, n.name);
-        }).concat(this.logoColours.map(function (color) { return swatch(self.logoBox, color, false, ''); }));
-        setShown(this.logoGroup, this.logoColours.length > 0);
+        }).concat(logos.map(function (color) { return swatch(self.logoBox, color, false, ''); }));
+        setShown(this.logoGroup, logos.length > 0);
         this.recent = prefs().colourRecent.filter(isColour).slice(0, RECENT_MAX).map(function (color) { return swatch(self.recentBox, color, false, ''); });
         setShown(this.recentGroup, this.recent.length > 0);
         if (this.row === RECENT && !this.recent.length) {

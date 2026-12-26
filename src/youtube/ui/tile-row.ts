@@ -14,6 +14,7 @@
 // keys' focus.
 
 import { fitImg, h, LAYOUT_WIDTH, setPicture, setText, toggleClass, translate } from '../core/dom.js';
+import { setTitle } from './long-title.js';
 import { holding, takesPointer } from '../core/pointer.js';
 import { dropped } from '../core/problems.js';
 
@@ -530,8 +531,8 @@ export class TileRow {
             item.titleOf = undefined;
             if (tile) {
                 var el = tile.el.querySelector('.bd-tile-title') as HTMLElement;
-                setText(el, item.title);
                 toggleClass(el, 'bd-tile-title--word', oneWord(item));
+                setTitle(el, item.title);
                 if (swap && tile.hasImage) {
                     setPicture(tile.img, self.picture(index), item.fallback);
                 }
@@ -594,6 +595,8 @@ export class TileRow {
                 t.hasImage = true;
             } else if ((j < keepFrom || j >= keepTo) && t.hasImage) {
                 t.img.removeAttribute('src');
+                // (put aside under a player: core/dom.ts releaseImages; not to come back for a tile far off)
+                t.img.removeAttribute('data-src');
                 t.hasImage = false;
             }
         }

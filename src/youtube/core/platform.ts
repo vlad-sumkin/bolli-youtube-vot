@@ -97,6 +97,13 @@ export function oldEngine(): boolean {
     return typeof window !== 'undefined' && !!(window as unknown as { bolliOldEngine?: boolean }).bolliOldEngine && !/Chrome\//.test(navigator.userAgent);
 }
 
+/** A browser that tells its TV of a video's new place late: not as the page moves it but at a look of its own every
+ * 0.4 s, at every second step of the video's time, and only while the page's thread is free (Chrome 38, webOS 3.x:
+ * measured on the 2017 LG by the TV's own messages, 2026-12-21; nothing the page does makes it sooner) */
+export function placesLate(): boolean {
+    return /Chrome\/38\./.test(navigator.userAgent) && !android();
+}
+
 /** The Android app around the page, or null (webOS, a browser) */
 export function android(): AndroidShell | null {
     return (window as unknown as { BolliAndroid?: AndroidShell }).BolliAndroid || null;

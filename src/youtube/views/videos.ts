@@ -236,7 +236,7 @@ export class FeedHost {
         return this.feed.settled;
     }
 
-    /** A video covers it (or not): fresh rows are swapped in out of sight */
+    /** A video covers it (or not): fresh rows are swapped in under it once it plays */
     cover(covered: boolean): void {
         this.feed.cover(covered);
     }
@@ -398,6 +398,8 @@ export interface FeedTexts {
     /** No account to fetch for (the last YouTube session was a guest) */
     noAccount: string;
     failed: string;
+    /** The screen's name, named in the Error log's line of a load that failed (which screen it was) */
+    name?: string;
 }
 
 export class FeedView implements View {
@@ -496,6 +498,8 @@ export class FeedView implements View {
     private unchecked: KeptFeed | null = null;
     /** A video covers the screen */
     private covered = false;
+    /** That video's picture does not move yet: its start is not made to wait for rows (cover, putFresh) */
+    private starting = false;
     /** Closed for good (destroy): a swap of fresh rows still due is dropped */
     private dead = false;
     /** A fetch is in flight; when the rows arrived (0: never, or cached ones) */
@@ -641,7 +645,7 @@ export class FeedView implements View {
     show(rest?: boolean): void {
         this.shown = true;
         this.kept = false;
-        this.covered = false;
+        this.covered = this.starting = false;
         this.tiles.rebrand();
         standsBy(this.el, false);
         setShown(this.el, true);
@@ -688,13 +692,12 @@ export class FeedView implements View {
         }
     }
 
-    /** A video covers the screen (or stops covering it): while covered, fresh rows are swapped in (old ones are
-     * refetched once its picture moves: main.ts renewRows, not during its start) */
+    /** A video covers the screen (or stops covering it): fresh rows, waiting or come meanwhile, are swapped in, and old
+     * ones refetched, once its picture moves (main.ts renewRows: putFresh), not during its start: drawing them takes
+     * 60 ms of the 2017 TV's page */
     cover(covered: boolean): void {
-        this.covered = covered;
-        if (covered) {
-            this.freshenAfterClick();
-        } else {
+        this.covered = this.starting = covered;
+        if (!covered) {
             this.rowAhead();
             this.aheadInSight();
         }
@@ -770,12 +773,14 @@ export class FeedView implements View {
         this.gen++;
         this.dead = true;
         this.added = null;
+        clearTimeout(this.restTimer);
         this.paging.stop();
         this.tiles.stop();
     }
 
-    /** Out of view for now (the app goes to the background): swap in waiting fresh rows */
+    /** Out of view for now (a video plays over it, the app goes to the background): swap in waiting fresh rows */
     putFresh(): void {
+        this.starting = false;
         this.freshen();
     }
 
@@ -1676,7 +1681,7 @@ export class FeedView implements View {
                 } else if (self.grid.feed && lines && lines.feed) {
                     self.paging.setNext(lines.next || '');
                 }
-                self.freshen(self.freshNow() || self.atOnce);
+                self.freshen(!self.starting && (self.freshNow() || self.atOnce));
             } else {
                 self.stale = false;
                 self.drawFresh(rows, rows ? rows.at : undefined);
@@ -1694,7 +1699,8 @@ export class FeedView implements View {
             // What the viewer meets: a screen that did not load (an error, kept over a start of the app: someone
             // whose every screen stays empty starts it anew before they look). Rows shown from before that were
             // only not renewed are what the app works around. A mistake of the code's own is told as that
-            dropped('rows', self.stale ? 'a screen\'s rows were not renewed (those shown stay)' : 'a screen did not load', e, self.stale ? 'warn' : 'err');
+            var which = self.texts.name ? ' (' + self.texts.name + ')' : '';
+            dropped('rows', (self.stale ? 'a screen\'s rows were not renewed (those shown stay)' : 'a screen did not load') + which, e, self.stale ? 'warn' : 'err');
             self.loading = false;
             self.settled = true;
             if (self.loader) {
@@ -1815,7 +1821,7 @@ export class FeedView implements View {
      * once its focus is settled) */
     private freshen(now?: boolean, untold?: boolean): void {
         var fresh = this.fresh;
-        if (!fresh || !now && this.shown && !this.covered && !document.hidden) {
+        if (!fresh || !now && this.shown && (!this.covered || this.starting) && !document.hidden) {
             return;
         }
         var row = this.stack.row;

@@ -8,7 +8,17 @@
 //   own answer is no even to those) and asks the draft for anything else.
 // - A source buffer: appendBuffer appends at once and is `updating` until its updateend, in a timer as the standard's
 //   is; remove removes nothing (the draft cannot: the TV frees what it needs) and ends the same way; abort stops one
-//   under way; the append window is kept but not applied.
+//   under way, and the header goes in again before the next piece; the append window is kept but not applied.
+// Measured in LG's webOS 1.2 emulator, 2026-12-21 (issue #46: no live stream started on a webOS 1.4 TV): the draft
+// applies timestampOffset; its parser refuses a top-level emsg box (YouTube's live segments each carry one) and ends
+// the source with element error 4, a buffer read then throwing InvalidStateError. live-engine.ts hides that box.
+// Measured there 2026-12-23 (issues #19, #21), and read in LG's own library:
+// - An abort makes the draft forget the header (ftyp, moov): the next piece fails its decoder (error 3), whole or not.
+//   The player aborts at a start's widening, at jumps and switches, as the standard allows. The header is kept here.
+// - Once told the stream ends (endOfStream), it refuses every later append for good with SyntaxError 12, the element
+//   without an error: engine.ts endFar tells it only as the end is near.
+// - It holds about 15 MB of picture and 2 MB of sound and lets the oldest go by itself past that; it never refuses an
+//   append for being full.
 (function (g) {
     var Draft = g.WebKitMediaSource;
     if (g.MediaSource || !Draft) {
@@ -23,12 +33,31 @@
         return e;
     }
 
+    // How far an MP4's header reaches (ftyp to the end of moov) where the bytes begin with one, whole; else 0
+    function headerEnd(bytes) {
+        var at = 0;
+        while (at + 8 <= bytes.length) {
+            var type = String.fromCharCode(bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7]);
+            if (!at && type !== 'ftyp' && type !== 'moov') {
+                return 0;
+            }
+            at += (bytes[at] << 24 | bytes[at + 1] << 16 | bytes[at + 2] << 8 | bytes[at + 3]) >>> 0 || bytes.length;
+            if (type === 'moov') {
+                return at <= bytes.length ? at : 0;
+            }
+        }
+        return 0;
+    }
+
     // The standard's parts on a draft source buffer (on the object itself: the draft's prototype is not reachable)
     function buffer(sb) {
         var append = sb.append;
         var abort = sb.abort;
         var listeners = {};
         var timer = 0;
+        // The last header put in, and whether an abort has made the draft forget it
+        var header = null;
+        var forgotten = false;
         var fire = function (type) {
             var all = (listeners[type] || []).slice();
             var e = { type: type, target: sb };
@@ -66,8 +95,15 @@
             if (sb.updating) {
                 throw invalid();
             }
-            // (a full buffer throws here, as the standard's appendBuffer does)
-            append.call(sb, data instanceof Uint8Array ? data : data.buffer ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data));
+            var bytes = data instanceof Uint8Array ? data : data.buffer ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+            var end = headerEnd(bytes);
+            if (end) {
+                header = new Uint8Array(bytes.subarray(0, end));
+            } else if (forgotten && header) {
+                append.call(sb, header);
+            }
+            forgotten = false;
+            append.call(sb, bytes);
             update();
         };
         sb.remove = function () {
@@ -82,6 +118,7 @@
             timer = 0;
             sb.updating = false;
             abort.call(sb);
+            forgotten = true;
             if (was) {
                 fire('abort');
                 fire('updateend');

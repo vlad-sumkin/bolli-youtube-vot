@@ -1,8 +1,11 @@
 // The videos the player plays in order (a mix, a phone's list, a playlist's page): Next, Previous and what comes at
 // the end. A playlist's queue knows the playlist (its name and videos, for the player to show) and asks for more of it
-// as it nears its end.
+// as it nears its end. A Mix tile's queue begins with its first song alone and grows with each song's details, asked
+// with the mix named (api/watch.ts watchIn): YouTube answers with the mix's twenty from that song on (seen 2026-12-17,
+// its TV client: a mix holds about two dozen songs), so no request is added for it.
 
 import { PlaylistInfo, Video, videoOf } from '../api/feed.js';
+import { watchIn } from '../api/watch.js';
 
 /** A playlist's queue asks for more this many videos before its end */
 var NEAR = 3;
@@ -15,6 +18,9 @@ export class ListQueue {
     playlist: PlaylistInfo | null = null;
     /** Called as it nears its end (a playlist's page loads more: add) */
     onNear: (() => void) | null = null;
+    /** Called with what the details of the video playing, its own, brought of its list (WatchInfo.queue: a mix grows
+     * by it, mixQueue) */
+    onInfo: ((found: { title: string; videos: Video[] }) => void) | null = null;
 
     /** ids in order, starting at id (if absent: before the first); wrap: back to the first after the last */
     constructor(public ids: string[], id: string, private wrap?: boolean) {
@@ -75,4 +81,47 @@ export class ListQueue {
         this.ask();
         return videoOf(this.ids[i]);
     }
+}
+
+/** A Mix tile's queue: video (its first song) alone until the songs come, mix its list's id; a playlist for the player
+ * to show (the list at the side, the watch page's row), named as the tile until YouTube names it. Each song's details
+ * are asked with the mix named; what they bring from that song on is put at the end where not queued yet, the
+ * playlist given it and YouTube's name, its views told (onInfo) */
+export function mixQueue(video: Video, mix: string): ListQueue {
+    var q = new ListQueue([video.id], video.id);
+    var listeners: (() => void)[] = [];
+    var list: PlaylistInfo = {
+        title: video.title, count: 0, videos: [video], id: mix,
+        listen: function (fn: () => void): () => void {
+            listeners.push(fn);
+            return function () {
+                listeners = listeners.filter(function (one) { return one !== fn; });
+            };
+        }
+    };
+    q.playlist = list;
+    q.onInfo = function (found): void {
+        // (the tile stands for its first song until the song's own entry comes: its title and picture, not the mix's)
+        var first = list.videos[0] === video ? found.videos.filter(function (v) { return v.id === video.id; })[0] : undefined;
+        // (each song once: one queued already, or twice in the answer, is left out)
+        var seen: { [id: string]: boolean } = {};
+        q.ids.forEach(function (id) { seen[id] = true; });
+        var fresh = found.videos.filter(function (v) {
+            var unseen = !seen[v.id];
+            seen[v.id] = true;
+            return unseen;
+        });
+        var name = found.title || list.title;
+        if (!fresh.length && !first && name === list.title) {
+            return;
+        }
+        var ids = fresh.map(function (v) { return v.id; });
+        q.ids = q.ids.concat(ids);
+        watchIn(ids, mix);
+        list.videos = (first ? [first].concat(list.videos.slice(1)) : list.videos).concat(fresh);
+        list.title = name;
+        listeners.slice().forEach(function (fn) { fn(); });
+    };
+    watchIn([video.id], mix, true);
+    return q;
 }

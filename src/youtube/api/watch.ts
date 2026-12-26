@@ -8,7 +8,7 @@
 
 import { noteLabel } from './aislist.js';
 import { knownAvatar, noteAvatar } from './avatars.js';
-import { all, commandsOf, first, get, nextOf, Page, pageOf, picture, rowsOf, text, Video } from './feed.js';
+import { all, commandsOf, first, get, handleOf, nextOf, Page, pageOf, picture, rowsOf, text, Video } from './feed.js';
 import { forgetKept, Keeper } from './kept-pages.js';
 import { offThread, offThreadJson } from './off-thread.js';
 import { forgetPages } from './page-store.js';
@@ -17,8 +17,10 @@ import { innertube, innertubeText, objectAt } from './youtube.js';
 export interface WatchInfo {
     title: string;
     channel: string;
-    /** The channel's page (null: unknown), its picture, "1.25M subscribers" */
+    /** The channel's page (null: unknown), its handle where YouTube's address for it names one ("@name"; '' none), its
+     * picture, "1.25M subscribers" */
     channelPage: Page | null;
+    channelHandle: string;
     avatar: string;
     subscribers: string;
     /** "23M views", "11y ago", "Published on Nov 10, 2014", "110K" */
@@ -175,6 +177,36 @@ export function watchFrom(ids: string[], listId: string): void {
     }
 }
 
+/** A mix's songs (player/list-queue.ts mixQueue), by video id: its list. Apart from the phone's queue, which casting
+ * sends anew at any time (watchFrom): a mix played after a cast is not forgotten by it */
+var mixed: { [id: string]: string } = {};
+/** The tile rested on, if a Mix tile (main.ts preloadTile): its first song's details are asked ahead as its start will
+ * ask them, with the mix named; the next tile rested on takes its place */
+var restId = '';
+var restList = '';
+
+/** ids play from the mix listId from now on: each one's details are asked with it named, and answered with its songs
+ * from that one on. anew: the mix before forgotten first, and the tile rested on (a mix started; a start that is not
+ * one: [], '', player/own-player.ts play) */
+export function watchIn(ids: string[], listId: string, anew?: boolean): void {
+    if (anew) {
+        mixed = {};
+        restId = '';
+    }
+    ids.forEach(function (id) { mixed[id] = listId; });
+}
+
+/** The tile rested on is video id of the mix list ('' not a Mix tile) */
+export function restOn(id: string, list: string): void {
+    restId = list ? id : '';
+    restList = list;
+}
+
+/** The list a video's details are asked with ('' none): the phone's queue it plays from, else its mix */
+export function listOf(id: string): string {
+    return queued[id] || mixed[id] || (id === restId ? restList : '');
+}
+
 /** The phone's queue around video id (its details asked for with the queue named), for the titles of the queue's
  * other videos: not through the keepers above, whose few places hold the video playing's details */
 export function queueAround(id: string): Promise<WatchInfo> {
@@ -190,7 +222,8 @@ export function videoAlone(id: string): Promise<WatchInfo> {
 
 /** What a video's details are kept under: its id, with its queue's (asked for without it, the reply has no queue) */
 function keyOf(id: string): string {
-    return queued[id] ? id + ' ' + queued[id] : id;
+    var list = listOf(id);
+    return list ? id + ' ' + list : id;
 }
 
 /** A video's watch page details; notes its channel's picture. The reply is usually fetched earlier (for the channel
@@ -229,7 +262,7 @@ export function likesOf(id: string): Promise<string> {
 
 /** A video's /next reply as its text */
 function nextText(id: string): Promise<string> {
-    var list = queued[id];
+    var list = listOf(id);
     return nextTexts.get(keyOf(id), function () { return innertubeText('next', list ? { videoId: id, playlistId: list } : { videoId: id }); });
 }
 
@@ -384,6 +417,7 @@ export function watchInfoOf(reply: any): WatchInfo {
         title: text(meta.title),
         channel: text(owner.title),
         channelPage: pageOf(owner.navigationEndpoint),
+        channelHandle: handleOf(get(owner, 'navigationEndpoint', 'browseEndpoint', 'canonicalBaseUrl')),
         avatar: picture(owner.thumbnail),
         subscribers: text(owner.subscriberCountText),
         views: text(get(meta, 'viewCount', 'videoViewCountRenderer', 'shortViewCount')) || text(get(meta, 'viewCount', 'videoViewCountRenderer', 'viewCount')),

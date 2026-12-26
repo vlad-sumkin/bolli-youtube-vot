@@ -288,6 +288,21 @@ final class Net {
         return f != null;
     }
 
+    /** Opens the connection the next request to u will go on (its host's lookup, TCP and TLS before a start), as YouTube's
+     * web player does: by an empty answer of the media server's, the connection then kept by the client. Waits for it:
+     * not on the app's thread, nor the page's */
+    static void near(String u, String agent) {
+        try {
+            Matcher host = HOST.matcher(on(u));
+            if (host.matches()) {
+                CLIENT.newCall(new Request.Builder().url(host.group(1) + host.group(2) + "---" + host.group(3) + GOOGLEVIDEO + "/generate_204")
+                        .header("User-Agent", agent).build()).execute().close();
+            }
+        } catch (IOException | RuntimeException e) {
+            // (nothing is opened ahead: the start opens its own. On a thread of its own: anything thrown on would close the app)
+        }
+    }
+
     /** u on the first of the video's networks, from its own on, that has not failed lately (all have: the one that
      * failed longest ago). Nothing to look at while none failed */
     static synchronized String on(String u) {

@@ -33,19 +33,19 @@
 // cannot be).
 
 import { keySystemOf } from '../api/key-system.js';
+import { prefs } from '../api/prefs.js';
 import { Drm, Format, hdrOf, Streams } from '../api/streams.js';
 import { umpParts } from '../api/sabr.js';
 import { fakedRequest } from '../core/fake-net.js';
-import { android } from '../core/platform.js';
+import { android, oldEngine } from '../core/platform.js';
 import { problem, quiet } from '../core/problems.js';
 import { pieceTimes } from './containers.js';
-import { appendRefused, AHEAD_MB, BEHIND_S, bufferedEnd, Engine, hopHole, jumpTarget, KEYFRAME_IN, LIFT_END_S, LIFT_MS, LIFT_S, MB, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS,
-    RETRIES, roomAhead, seekNudged, SPEED_BYTES, STILL_AHEAD, TICK_MS, TIMEOUT_MS, windowFrom } from './engine.js';
-import { closeAhead, freshKeys, initDataOf, keySession, keysOn, mediaKeys, playedWithKeys, prefixedKeysOn, releaseSessions } from './keys.js';
+import { AHEAD_MB, keptFrom, Pieces, bufferedEnd, endStream, Engine, hopHole, jumpTarget, KEYFRAME_IN, LIFT_END_S, LIFT_MS, LIFT_S, MB, QUICK_MIN_S, QUICK_SPEED, QUICK_WAIT_MS, RETRIES, roomAhead, seekNudged, SPEED_BYTES, TICK_MS, TIMEOUT_MS, windowFrom, listen, Listeners, unlistenAll, retriesRested, failedWait } from './engine.js';
+import { closeAhead, freshKeys, initDataOf, keySession, keysOn, mediaKeys, playedWithKeys, releaseSessions } from './keys.js';
 import { durationOf } from './pace.js';
-import { keepPipeline, openPipeline, Pipeline, setLengthSoon, spoilingFail, takesKept } from './pipeline.js';
+import { keepPipeline, openPipeline, Pipeline, setLengthSoon, sourceClosed, spoilingFail, takesKept } from './pipeline.js';
 import { note } from './play-log.js';
-import { aheadMb, behindMb, bufferedMb, learnRoomForRun, memoryTried, roomGone, triedAppend } from './room.js';
+import { aheadMb, behindMb, bufferedMb, memoryTried, refused, roomGone, triedAppend } from './room.js';
 
 /** A held request is let go after this long (ms) and asked again, until HOLD_MAX_MS after the first ask; a request
  * held while its reply is younger than HOLD_FROM_MS is asked again only then (the hold lasts about 3 s from the reply:
@@ -58,12 +58,18 @@ var HOLD_MAX_MS = 15000;
  * making it) and waits on, looked at again each HELD_MS until its first bytes are in (a held one's message coming
  * after HELD_MS on a slow line had waited for TIMEOUT_MS) */
 var HELD_BYTES = 64;
-/** Buffered ahead of the playhead (s) */
+/** Buffered ahead of the playhead (s), or further where Settings › Speed › Video buffer says (prefs readAhead) */
 var AHEAD_S = 30;
+/** How far ahead of the playhead a video playing loads (s): AHEAD_S, or the setting's more */
+function loadsAhead(): number {
+    return Math.max(AHEAD_S, prefs().readAhead);
+}
+
 /** UMP's media part (api/sabr.ts) */
 var MEDIA = 21;
-/** What is buffered this far past the playhead (s) is removed: left from before a jump back */
-var FAR_S = 120;
+/** What is buffered this far past where the tracks load to (s; loadsAhead) is removed: left from before a jump back.
+ * Counted from there, not from the playhead: the longest Video buffer too keeps this much beyond what it loads */
+var FAR_PAST_S = 90;
 /** No window lifts before the video has played this long (ms, from its first "playing"): lifted at "playing", the
  * picture stood 1.7 s a moment later in 6 of 11 starts of a protected 4K60 video, the TV decoding its 3 s after all;
  * lifted 0.7-1.1 s after it, 1.6-2.3 s in 6 of 21; lifted 3 s after it, in none of 15 (the TV, 2026-12-05; whether
@@ -304,8 +310,7 @@ export function prefetchDrm(video: Format, audio: Format, s: Streams, still: () 
                 dropEarly();
             }
         }, EARLY_MS) as unknown as number;
-        // (not by the prefixed interface: its sessions are those of the video's media, made as it asks: keys.ts)
-        var keyed = !drm.prefixed && (!playedWithKeys() || takesKept([video.mime, audio.mime], true));
+        var keyed = !playedWithKeys() || takesKept([video.mime, audio.mime], true);
         var inits = [video, audio].map(function (f) {
             var init = ask(f, 0);
             if (!at) {
@@ -391,6 +396,8 @@ class Track {
     waitUntil = 0;
     /** Each media piece's bytes as it came (by number): what lies behind and ahead is counted by them */
     sizes: number[] = [];
+    /** The bytes the picture's buffer held at the trim's last look (trim): heldMb's once it can no longer be read */
+    held = 0;
     /** The buffer refused the last append (full): trimmed to half behind, appended again once there is room */
     full = false;
     /** The middle of the picture's last piece appended whole (s; -1: none): found gone from the buffer ahead of the
@@ -438,6 +445,19 @@ function pieceOf(starts: number[], at: number): number {
     return lo + 1;
 }
 
+/** Where piece n of the track ends (s) */
+function endOf(t: Track, n: number): number {
+    return n < t.starts.length ? t.starts[n] : t.end;
+}
+
+/** The bytes of piece n of the track: as it came, else by its length and the format's average rate */
+function sizeOf(t: Track, n: number): number {
+    return t.sizes[n] || (endOf(t, n) - t.starts[n - 1]) * t.format.bitrate / 8;
+}
+
+/** engine.ts Pieces, for the trim: a piece is kept by its end, BEHIND_S kept whole */
+var PIECES: Pieces<Track> = { time: endOf, size: sizeOf, whole: true };
+
 /** Where a start at `to` lands, by the picture's pieces' starts: on the keyframe before its place (a piece's start);
  * past a skipped part on the place itself */
 function startLanding(starts: number[], to: number, past: boolean): number {
@@ -454,7 +474,7 @@ export class DrmEngine implements Engine {
     private pipe: Pipeline | null = null;
     private stopped = false;
     private timer = 0;
-    private listeners: { [event: string]: (e: Event) => void } = {};
+    private listeners: Listeners = {};
     private keys: any = null;
     /** The video's length (s) */
     private length = 0;
@@ -478,7 +498,7 @@ export class DrmEngine implements Engine {
     private waitTimer = 0;
     /** The last picture piece's download (bit/s; 0: none yet): slow */
     private rate = 0;
-    /** At most this far ahead (s; 0: AHEAD_S): a video loaded ahead */
+    /** At most this far ahead (s; 0: loadsAhead): a video loaded ahead */
     private most = 0;
     /** The line is down: nothing asked (wait) */
     private lineWait = false;
@@ -511,7 +531,7 @@ export class DrmEngine implements Engine {
         var ahead = this.early = takeEarly(this.drm.id);
         this.initsNow(video, audio);
         note('drm', this.drm.id + ': ' + video.height + 'p ' + (/webm/.test(video.mime) ? 'VP9' : 'H.264') + ' by ' + keySystemOf(this.drm.system).label +
-            (this.drm.prefixed ? ' (the old prefixed interface)' : '') + ', the reply ' + (Date.now() - this.drm.at) + ' ms old' +
+            ', the reply ' + (Date.now() - this.drm.at) + ' ms old' +
             (ahead ? ', its start fetched ahead' : ''));
         var mimes = [video.mime, audio.mime];
         // (a fresh pipeline after one played with keys: new keys on the video, the pipeline let go first: keys.ts)
@@ -539,20 +559,13 @@ export class DrmEngine implements Engine {
             still();
             return openPipeline(self.video, mimes);
         };
-        var opened: Promise<Pipeline>;
-        if (this.drm.prefixed) {
-            // (the prefixed interface: nothing put on the video first, its pipeline opened at once: keys.ts prefixedKeysOn)
-            this.keys = prefixedKeysOn(this.video, this.drm);
-            opened = openPipeline(this.video, mimes);
-        } else {
-            opened = (fresh ? newKeys() : mediaKeys(this.drm.system).then(put)).then(open).then(function (pipe) {
-                // (the kept pipeline not taken after all, a fresh one opened with the old keys: new keys, and opened anew)
-                if (keyed && !fresh && !freshFor && pipe.uses === 1 && !self.stopped) {
-                    return newKeys().then(open);
-                }
-                return pipe;
-            });
-        }
+        var opened = (fresh ? newKeys() : mediaKeys(this.drm.system).then(put)).then(open).then(function (pipe) {
+            // (the kept pipeline not taken after all, a fresh one opened with the old keys: new keys, and opened anew)
+            if (keyed && !fresh && !freshFor && pipe.uses === 1 && !self.stopped) {
+                return newKeys().then(open);
+            }
+            return pipe;
+        });
         opened.then(function (pipe) {
             self.pipe = pipe;
             if (self.stopped) {
@@ -601,9 +614,10 @@ export class DrmEngine implements Engine {
         this.tracks.forEach(function (t, i) {
             t.sb = pipe.buffers[i];
         });
+        // (each entry from outside returns on a source closed under the engine: pipeline.ts sourceClosed)
         pipe.onUpdate = function (i) {
             var t = self.tracks[i];
-            if (t) {
+            if (t && !sourceClosed(pipe)) {
                 self.land();
                 self.trim(t);
                 self.feed(t);
@@ -611,22 +625,28 @@ export class DrmEngine implements Engine {
                 self.endIfDone();
             }
         };
-        this.on(this.drm.prefixed ? 'webkitneedkey' : 'encrypted', function (e) { self.encrypted(e as any); });
-        this.on('error', function () { self.onFail('media'); });
+        listen(this.video, this.listeners, 'encrypted', function (e) { self.encrypted(e as any); });
+        listen(this.video, this.listeners, 'error', function () { self.onFail('media'); });
         // (a landing that waited for this seek: the window this seek had is over, the picture plays on under the
         // video's own length until the landing is made; then the removal that waited, and the landing behind it)
-        this.on('seeked', function () {
+        listen(this.video, this.listeners, 'seeked', function () {
             clearTimeout(self.seekTimer);
+            if (sourceClosed(pipe)) {
+                return;
+            }
             if (self.landing) {
                 self.widen();
             }
             self.tracks.forEach(function (t) { self.feed(t); });
             self.land();
         });
-        this.on('waiting', function () { hopHole(self.video); });
-        this.on('playing', function () { self.played(); });
-        this.on('timeupdate', function () { self.moved(); });
+        listen(this.video, this.listeners, 'waiting', function () { hopHole(self.video); });
+        listen(this.video, this.listeners, 'playing', function () { self.played(); });
+        listen(this.video, this.listeners, 'timeupdate', function () { self.moved(); });
         this.timer = setInterval(function () {
+            if (sourceClosed(pipe)) {
+                return;
+            }
             self.moved();
             self.land();
             self.tracks.forEach(function (t) {
@@ -639,15 +659,13 @@ export class DrmEngine implements Engine {
         this.pump();
     }
 
-    /** The media's init data: its key session (one held already, maybe made ahead). The prefixed interface's event
-     * names no type: a WebM's is a key id (16 bytes), an MP4's its pssh boxes */
-    private encrypted(e: { initDataType?: string; initData: ArrayBuffer | Uint8Array | null }): void {
+    /** The media's init data: its key session (one held already, maybe made ahead) */
+    private encrypted(e: { initDataType: string; initData: ArrayBuffer | null }): void {
         var self = this;
         if (!e.initData || !this.keys) {
             return;
         }
-        var data = new Uint8Array(e.initData as ArrayBuffer);
-        keySession(this.keys, this.drm, e.initDataType || (data.length === 16 ? 'webm' : 'cenc'), data, function (why) {
+        keySession(this.keys, this.drm, e.initDataType, new Uint8Array(e.initData), function (why) {
             if (!self.stopped) {
                 self.onFail(why);
             }
@@ -686,11 +704,6 @@ export class DrmEngine implements Engine {
         }
     }
 
-    /** Where piece n of the track ends (s) */
-    private endOf(t: Track, n: number): number {
-        return n < t.starts.length ? t.starts[n] : t.end;
-    }
-
     /** Where the window of a start or a landing at `at` ends (s; 0: none): the end of the last picture piece ending
      * within WINDOW_S of it (engine.ts windowFrom), so the picture is never cut (a piece cut loses its frames past
      * the cut until it is appended again whole, over frames about to play), with QUICK_MIN_S of video in it at least.
@@ -699,8 +712,8 @@ export class DrmEngine implements Engine {
         var video = this.tracks[0];
         var until = windowFrom(at, this.length);
         var end = 0;
-        for (var n = pieceOf(video.starts, at); n <= video.starts.length && this.endOf(video, n) <= until; n++) {
-            end = this.endOf(video, n);
+        for (var n = pieceOf(video.starts, at); n <= video.starts.length && endOf(video, n) <= until; n++) {
+            end = endOf(video, n);
         }
         return end - at >= QUICK_MIN_S ? end : 0;
     }
@@ -712,10 +725,19 @@ export class DrmEngine implements Engine {
         return this.rate > 0 && this.rate < QUICK_SPEED * this.tracks[0].format.bitrate;
     }
 
+    /** Where a piece ending at end (s) ends in its buffer when it is there whole: there; on webOS 1-2 no further than
+     * the video's length (the picture's, from open; one known), where the sound's last piece is cut as the stream ends
+     * (engine.ts endStream): one cut so is whole and held, and not fetched again after a jump back to go in over the
+     * sound that plays. A sound piece that begins at the length or past it counts as held there (has): all of it
+     * would be cut */
+    private whole(end: number): number {
+        return end > this.length && this.length > 0 && oldEngine() ? this.length : end;
+    }
+
     /** Whether the buffer (b: its ranges) holds piece n of the track whole (left from before a jump: not asked again),
      * and not among what is about to be removed */
     private has(t: Track, n: number, b: TimeRanges): boolean {
-        var end = this.endOf(t, n);
+        var end = this.whole(endOf(t, n));
         return !(t.clearFrom >= 0 && end > t.clearFrom + 0.05) && bufferedEnd(b, t.starts[n - 1] + 0.05, 0.001) >= end - 0.05;
     }
 
@@ -735,7 +757,7 @@ export class DrmEngine implements Engine {
      * elsewhere: its media only once both tracks' pieces are known and it has its landing). Within a window the one
      * piece past its end is fetched too, and held for the lift (feed) */
     private pump(): void {
-        if (this.stopped || this.lineWait) {
+        if (this.stopped || this.lineWait || sourceClosed(this.pipe)) {
             return;
         }
         for (var i = 0; i < this.tracks.length; i++) {
@@ -744,7 +766,7 @@ export class DrmEngine implements Engine {
             // (after a failure: not before its wait is over; its tries used up while the video is paused, not until it
             // plays: no request without end while nobody watches, as live-engine.ts)
             if (!t.sb || !t.planned || t.busy || t.waiting.length || t.done || t.next > 0 && this.startAt >= 0 || t.failures && (Date.now() < t.waitUntil ||
-                t.failures > RETRIES && this.video.paused)) {
+                retriesRested(t, this.video))) {
                 continue;
             }
             var b = t.sb.buffered;
@@ -761,7 +783,7 @@ export class DrmEngine implements Engine {
             var now = this.now();
             var ahead = bufferedEnd(b, now, 1) - now;
             // (the bytes summed only where the seconds leave room)
-            var most = this.most || AHEAD_S;
+            var most = this.most || loadsAhead();
             if (!t.next || ahead <= most && roomAhead(ahead, this.bytesIn(t, pieceOf(t.starts, now), t.next), most, undefined, aheadMb(AHEAD_MB))) {
                 this.fetch(t);
             }
@@ -787,7 +809,7 @@ export class DrmEngine implements Engine {
         var got = kept || askPiece(t.format, n, this.drm, function (xhr) { t.xhr = xhr; }, function () { return self.stopped || t.gen !== gen; });
         t.busy = true;
         got.then(function (g) {
-            if (self.stopped || t.gen !== gen) {
+            if (self.stopped || t.gen !== gen || sourceClosed(self.pipe)) {
                 return;
             }
             t.busy = false;
@@ -819,7 +841,7 @@ export class DrmEngine implements Engine {
             self.tracks.forEach(function (one) { self.feed(one); });
             self.land();
         }, function (e: unknown) {
-            if (self.stopped || t.gen !== gen) {
+            if (self.stopped || t.gen !== gen || sourceClosed(self.pipe)) {
                 return;
             }
             t.busy = false;
@@ -845,7 +867,8 @@ export class DrmEngine implements Engine {
      * failed */
     private failed(t: Track, n: number, e: unknown): void {
         var what = typeof e === 'number' ? 'HTTP ' + e : e === 'unreadable' ? 'a reply not in UMP parts' : 'no answer';
-        var out = ++t.failures > RETRIES && this.ahead(t) < STILL_AHEAD;
+        var wait = failedWait(t, this.ahead(t));
+        var out = wait < 0;
         if (t.failures === 1 || out || t.failures === RETRIES + 1) {
             note('drm', this.kind(t) + ' ' + n + ': ' + what + (out ? ', given up' : ', asked again (' + t.failures + ')'));
         }
@@ -853,19 +876,14 @@ export class DrmEngine implements Engine {
             this.onFail('network');
             return;
         }
-        t.waitUntil = Date.now() + 1000 * Math.min(t.failures, 5);
-    }
-
-    /** The bytes of piece n of the track: as it came, else by its length and the format's average rate */
-    private sizeOf(t: Track, n: number): number {
-        return t.sizes[n] || (this.endOf(t, n) - t.starts[n - 1]) * t.format.bitrate / 8;
+        t.waitUntil = Date.now() + wait;
     }
 
     /** The bytes of the track's pieces from piece `from` up to (not with) `to` */
     private bytesIn(t: Track, from: number, to: number): number {
         var bytes = 0;
         for (var n = from; n < to && n <= t.starts.length; n++) {
-            bytes += this.sizeOf(t, n);
+            bytes += sizeOf(t, n);
         }
         return bytes;
     }
@@ -940,24 +958,16 @@ export class DrmEngine implements Engine {
             t.waiting.shift();
             t.full = false;
             if (video && p.n > 0) {
-                t.lastMid = (Math.max(t.starts[p.n - 1], p.from) + Math.min(this.endOf(t, p.n), end)) / 2;
+                t.lastMid = (Math.max(t.starts[p.n - 1], p.from) + Math.min(endOf(t, p.n), end)) / 2;
             }
             // (cut by the window as it goes in: appended again past it at the lift)
-            if (end !== Infinity && p.n > 0 && this.endOf(t, p.n) > end + 0.001) {
+            if (end !== Infinity && p.n > 0 && endOf(t, p.n) > end + 0.001) {
                 t.cut = p;
             }
         } catch (e) {
-            if ((e as Error).name !== 'QuotaExceededError') {
-                appendRefused(video, e as Error, p.data.byteLength);
-                this.onFail('media');
-                return;
-            }
-            // Full: appended again once the trim has made room (trim: to half behind). What the video's buffer held then
-            // is the TV's room (room.ts)
-            if (video && !t.full) {
-                learnRoomForRun(this.heldMb(), 'the buffer refused more during copy-protected playback');
-            }
-            t.full = true;
+            // Full: appended again once the trim has made room (trim: to half behind); a room for this run only, its key
+            // system's buffers beside it
+            refused(this, this.pipe, t, e as Error, video, p.data.byteLength, this.onFail, true);
         }
     }
 
@@ -995,12 +1005,17 @@ export class DrmEngine implements Engine {
         if (!t || !t.sb) {
             return 0;
         }
+        // (asked by the player at a decoder's failure too (own-player.ts roomAnew), the source closed by then and its
+        // buffer no longer read: what it held at the trim's last look, as dash.ts keeps its count for there)
+        if (sourceClosed(this.pipe)) {
+            return t.held / MB;
+        }
         var b = t.sb.buffered;
         var bytes = 0;
         // (the pieces each buffered range holds, by their middles: a few per range, not every piece of the video)
         for (var i = 0; i < b.length; i++) {
             for (var n = pieceOf(t.starts, b.start(i)); n <= t.starts.length && t.starts[n - 1] < b.end(i); n++) {
-                var mid = (t.starts[n - 1] + this.endOf(t, n)) / 2;
+                var mid = (t.starts[n - 1] + endOf(t, n)) / 2;
                 if (t.sizes[n] && mid >= b.start(i) && mid <= b.end(i)) {
                     bytes += t.sizes[n];
                 }
@@ -1024,7 +1039,7 @@ export class DrmEngine implements Engine {
      * TV's "playing" follows), or a second on from its landing with no "playing" told; a start's not before
      * START_LIFT_MS. Near the window's end (LIFT_END_S) whatever else */
     private moved(): void {
-        if (!this.window || this.landing || this.video.paused || this.video.seeking) {
+        if (!this.window || this.landing || this.video.paused || this.video.seeking || sourceClosed(this.pipe)) {
             return;
         }
         var t = this.video.currentTime;
@@ -1075,7 +1090,7 @@ export class DrmEngine implements Engine {
         var self = this;
         var l = this.landing;
         var pipe = this.pipe;
-        if (!l || !pipe || this.stopped) {
+        if (!l || !pipe || this.stopped || sourceClosed(pipe)) {
             return;
         }
         var planned = true;
@@ -1119,7 +1134,7 @@ export class DrmEngine implements Engine {
             } else if (!self.holds(t, to)) {
                 // (with the slack plan and has give a piece's end: a range ending a frame short of its piece's named
                 // end has the next piece asked, and waits for it)
-                var own = pieceOf(t.starts, Math.min(to + 0.55, t.end - 0.05));
+                var own = pieceOf(t.starts, Math.min(to + 0.55, self.whole(t.end) - 0.05));
                 ready = false;
                 if (t.planned && t.clearFrom < 0 && (t.next > own || t.done) && !(t.waiting.length && t.waiting[0].n <= own)) {
                     missing = true;
@@ -1183,9 +1198,10 @@ export class DrmEngine implements Engine {
     /** Removes the pieces ending more than BEHIND_S behind the playhead; over BEHIND_MB behind (less on a TV of small
      * room: room.ts behindMb), from the oldest on until half of that is left, as dash.ts and sabr-engine.ts (with
      * BEHIND_S alone, a buffer holding less than BEHIND_S and a piece, 4K at 27 Mbit/s and more on the 2017 LG, refused
-     * every append and was never trimmed: the picture stood); the buffer full, half of what lies behind. Else what lies
-     * far past the playhead (left from before a jump back). Each up to a piece's start: the buffers hold whole pieces
-     * (one partly there could only go in again over itself). Not while a landing is on its way */
+     * every append and was never trimmed: the picture stood); the buffer full, half of what lies behind (engine.ts
+     * keptFrom, whole and hard). Else what lies far past the playhead (left from before a jump back). Each up to a
+     * piece's start: the buffers hold whole pieces (one partly there could only go in again over itself). Not while a
+     * landing is on its way, nor on webOS 1-2 (room.ts oldKeeps) */
     private trim(t: Track): void {
         var b = t.sb && t.sb.buffered;
         if (!b || !b.length || t.sb!.updating || this.landing || this.video.seeking || !t.starts.length) {
@@ -1196,33 +1212,25 @@ export class DrmEngine implements Engine {
         var playing = pieceOf(t.starts, now);
         var n = pieceOf(t.starts, start + 0.05);
         var bytes = this.bytesIn(t, n, playing);
-        var most = behindMb() * MB;
-        // (the 20 s rule alone until the megabytes are passed)
-        var keepS = BEHIND_S;
-        var keepBytes = bytes > most ? most / 2 : Infinity;
-        var full = t.full;
-        if (full) {
-            keepS = Math.min(BEHIND_S, now - start) / 2;
-            keepBytes = Math.min(most, bytes) / 2;
+        // (the picture's, with the pieces loaded ahead: heldMb's where the buffer is no longer read; a handful)
+        if (t === this.tracks[0]) {
+            t.held = bytes + this.bytesIn(t, playing, t.next);
         }
-        for (; n < playing; n++) {
-            if (now - this.endOf(t, n) < keepS && bytes <= keepBytes) {
-                break;
-            }
-            bytes -= this.sizeOf(t, n);
+        if (oldEngine()) {
+            return;
         }
+        // (the 20 s rule alone until the megabytes are passed: PIECES whole)
+        n = keptFrom(PIECES, t, n, playing, now, start, bytes, behindMb() * MB, t.full);
         try {
             var behind = t.starts[n - 1];
             if (behind > start + 0.05) {
                 t.sb!.remove(start, behind);
-                // (half for this refusal, once: the append tried again says full anew if it still is; not halved again
-                // at this removal's own update, down to the playhead)
-                if (full) {
-                    t.full = false;
-                }
+                // (half for this refusal, once: the append tried again says full anew if it still is; not halved
+                // again at this removal's own update, down to the playhead)
+                t.full = false;
                 return;
             }
-            var far = this.endOf(t, pieceOf(t.starts, now + FAR_S));
+            var far = endOf(t, pieceOf(t.starts, now + loadsAhead() + FAR_PAST_S));
             if (endsPast(b, far)) {
                 t.sb!.remove(far, Infinity);
             }
@@ -1324,7 +1332,7 @@ export class DrmEngine implements Engine {
         var end = bufferedEnd(b, at, 0.001);
         var held = end > at;
         var top = w ? Math.min(end, w) : end;
-        var next = !held ? pieceOf(t.starts, at) : top > t.end - 0.05 ? t.starts.length + 1 : pieceOf(t.starts, top + 0.05);
+        var next = !held ? pieceOf(t.starts, at) : top > this.whole(t.end) - 0.05 ? t.starts.length + 1 : pieceOf(t.starts, top + 0.05);
         var begun = held && next <= t.starts.length && top > t.starts[next - 1] + 0.05;
         var resume = begun && !video ? top : 0;
         // (its first media piece waiting, or the one on its way)
@@ -1347,7 +1355,7 @@ export class DrmEngine implements Engine {
     }
 
     jump(to: number, from: number, past?: boolean): void {
-        if (this.stopped) {
+        if (this.stopped || sourceClosed(this.pipe)) {
             return;
         }
         // (before both tracks' pieces are known: the start goes there)
@@ -1379,10 +1387,7 @@ export class DrmEngine implements Engine {
         clearInterval(this.timer);
         clearTimeout(this.seekTimer);
         clearTimeout(this.waitTimer);
-        for (var event in this.listeners) {
-            this.video.removeEventListener(event, this.listeners[event]);
-        }
-        this.listeners = {};
+        unlistenAll(this.video, this.listeners);
         var self = this;
         this.tracks.forEach(function (t) {
             if (t.xhr) {
@@ -1419,24 +1424,27 @@ export class DrmEngine implements Engine {
         }
     }
 
-    /** Every piece of both tracks asked for and appended: the end told to the TV, which plays out what it holds */
+    /** Every piece of both tracks asked for and appended: the end told to the TV (engine.ts endStream), which plays out
+     * what it holds; the pipeline's length let go with it (a piece appended after the end, after a jump back or one
+     * the TV dropped by itself, opens the source again: where the format's length is half a second or more past the
+     * media's end, pipeline.ts keepLength would tell it again). The source asked first: the one read of a look once
+     * the stream has ended */
     private endIfDone(): void {
-        var pipe = this.pipe;
-        if (this.stopped || !pipe || pipe.source.readyState !== 'open') {
-            return;
+        if (!this.stopped && this.pipe && this.pipe.source.readyState === 'open' && this.piecesIn()) {
+            this.length = endStream(this.pipe, this.tracks, this.length, true);
         }
+    }
+
+    /** Every piece of every track fetched and appended, none on its way or waiting (not named allIn: own-player.ts
+     * endsEarly would then take this engine in) */
+    private piecesIn(): boolean {
         for (var i = 0; i < this.tracks.length; i++) {
             var t = this.tracks[i];
-            if (!t.done || t.busy || t.waiting.length || !t.sb || t.sb.updating) {
-                return;
+            if (!t.done || t.busy || t.waiting.length || !t.sb) {
+                return false;
             }
         }
-        try {
-            pipe.length = 0;
-            pipe.source.endOfStream();
-        } catch (e) {
-            // tried again on the next tick
-        }
+        return true;
     }
 
     /** Drops the track's request and the media it fetched (a reply to it is dropped too): asked again from the first
@@ -1463,11 +1471,6 @@ export class DrmEngine implements Engine {
         t.waitUntil = 0;
     }
 
-    private on(event: string, listener: (e: Event) => void): void {
-        this.listeners[event] = listener;
-        this.video.addEventListener(event, listener);
-    }
-
     private kind(t: Track): string {
         return t === this.tracks[0] ? 'video' : 'audio';
     }
@@ -1487,6 +1490,7 @@ export class DrmEngine implements Engine {
      * ends before: the sound's end a little before the picture's) */
     private holds(t: Track, at: number): boolean {
         var end = t.sb ? bufferedEnd(t.sb.buffered, at, 0.001) : at;
-        return end > at + 0.5 || end > at && end > t.end - 0.05 || at > t.end - 0.05;
+        var last = this.whole(t.end);
+        return end > at + 0.5 || end > at && end > last - 0.05 || at > last - 0.05;
     }
 }

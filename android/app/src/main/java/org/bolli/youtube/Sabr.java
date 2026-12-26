@@ -1,8 +1,11 @@
 package org.bolli.youtube;
 
+import android.net.Uri;
 import android.os.SystemClock;
 import android.util.Base64;
 
+import androidx.media3.datasource.DataSpec;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.extractor.ChunkIndex;
 
 import org.json.JSONException;
@@ -14,6 +17,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.TreeMap;
@@ -29,9 +33,10 @@ import java.util.TreeSet;
  * read as the player asks for its segments and is left open between them. What a video answer brings of the
  * sound (the server sends some with it, asked or not) is kept for the audio lane, which gives those segments from
  * memory before it asks (as the page's engine takes a segment from whichever answer brought it); anything else of
- * another format is read past. Nothing is asked while the player wants no more (Loading: READAHEAD_US ahead), nor by a lane that has that
- * much ahead itself (the player asks for the kind that ends first, whose end may be further on: that lane waits for
- * the playhead, without a request), so none while it rests.
+ * another format is read past. Nothing is asked while the player wants no more (Loading: mostUs ahead), nor by a
+ * lane that has as much ahead itself as the server means to send (aheadUs: the player asks for the kind that ends
+ * first, whose end may be further on, and that lane waits for the playhead, without a request), so none while it
+ * rests.
  * A lane is its loader thread's; the session's own state (cookie, contexts, heads, the runs held, the playhead) is
  * guarded by the session, never during a request. A jump lets a lane go from the app's thread (abort) only where the
  * player lets that lane's load go too: not one whose segment on its way holds the jump's place, nor one reading a
@@ -40,9 +45,25 @@ import java.util.TreeSet;
  * of the server by its own id from then on, the segments held told under it (a video's formats share their segments'
  * numbers and times), the answer of the format before let go. */
 final class Sabr {
-    /** More is asked for while less than this is loaded ahead of the picture (us; the page's READAHEAD_S): the server
-     * answers a request for more than it means to send ahead with nothing */
-    static final long READAHEAD_US = 10000000;
+    /** More is asked for while less than this is loaded ahead of the picture (us; or more where Settings › Speed ›
+     * Video buffer says: mostUs), as the page's engine loads (sabr-engine.ts READAHEAD_S and loadAhead, whose reasons
+     * these are): no further than the server means to send, its last video answer's word (which grows with the time
+     * the requests tell it of: 15 s at a start, 20 s a few seconds in) less AHEAD_SLACK_MS, SERVER_AHEAD_MS until one
+     * tells; never less than READAHEAD_MIN_US. Asked with more ahead than it means to send, the server sends nothing
+     * and has the asker wait 2 s */
+    static final long READAHEAD_US = 20000000;
+    static final long READAHEAD_MIN_US = 10000000;
+    static final long SERVER_AHEAD_MS = 15000;
+    static final long AHEAD_SLACK_MS = 1000;
+    /** The line's speed the requests tell (Wire.Ask bandwidth): the median of the last SPEEDS video downloads of at
+     * least SPEED_BYTES (a smaller one, as the first after a jump, is mostly the round trip), as the page's engine */
+    static final int SPEEDS = 3;
+    static final long SPEED_BYTES = 512 * 1024;
+    /** Refused (HTTP 403: the address's, which both lanes ask), neither lane asks again for this long (ms), nor while
+     * the viewer has the video paused, unless new streams come first (renew), as the page's engine holds
+     * (sabr-engine.ts EXPIRED_WAIT_MS): the page renews the streams in place, or, refused again soon after, holds on
+     * while the picture plays on what is loaded (ladder.ts holds), and steps down once it runs low */
+    static final long EXPIRED_WAIT_MS = 5000;
     /** Answers in a row that bring a lane nothing new before it gives up, and those in a row that only name another
      * address followed at once (the page's) */
     private static final int EMPTY_ANSWERS = 5;
@@ -52,7 +73,7 @@ final class Sabr {
     /** A part that is not media is no larger than this (a larger one is read past) */
     private static final int PART_MOST = 1024 * 1024;
     /** The sound's segments a video answer brought, kept for the audio lane: at most this many (about a minute of
-     * sound, some 1 MB, where the audio lane asks for 10 s ahead) */
+     * sound, some 1 MB, where the audio lane asks for 10 to 20 s ahead) */
     private static final int SPARES_MOST = 6;
     /** The server's own no, or an answer that cannot be played: the page's name for it ('expired', 'protection',
      * 'sabr ...', 'stream', 'player'). Not tried again */
@@ -134,6 +155,12 @@ final class Sabr {
         /** When it was asked (elapsed ms), and the audio format its request named (a sound it brings is that one's) */
         long askedAt;
         Sent soundFormat;
+        /** The session's renewals when it was asked: one asked before a renewal brings its media still, but what it
+         * says of the session (an address, a cookie, contexts, the read-ahead, a failure) was of the old streams */
+        int renewal;
+        /** The session's jumps when it was asked: the server's read-ahead word of one asked before the last jump is
+         * of before it (the server starts its read-ahead over at a jump) */
+        int sought;
 
         Answer(Net.Http http, InputStream in, String url) {
             this.http = http;
@@ -144,9 +171,28 @@ final class Sabr {
 
     private final String agent;
     private volatile String url;
-    private final byte[] config;
-    private final JSONObject client;
+    private byte[] config;
+    private JSONObject client;
     private byte[] cookie;
+    /** At most this far ahead (us): READAHEAD_US, or the page's Video buffer where that is more */
+    final long mostUs;
+    /** When the session was made and when the player last jumped (elapsed ms): the requests tell the server how long
+     * ago; how far ahead of the playhead its last video answer said it means to send (ms; 0: none since the jump); the
+     * last video downloads' speeds (bytes/s, SPEEDS of them, the oldest first) and how many. Guarded by the session */
+    private final long bornAt = SystemClock.elapsedRealtime();
+    private long soughtAt = bornAt;
+    private long serverAheadMs;
+    /** The jumps so far (Answer.sought) */
+    private int seeks;
+    private final long[] speeds = new long[SPEEDS];
+    private int speedsKnown;
+    /** Refused (HTTP 403): no request before heldUntil (elapsed ms), none while turned away and paused (wanted: the
+     * viewer wants it to play), and the renewals so far (a refusal of a request asked before one tells the new streams
+     * nothing). Guarded by the session */
+    private long heldUntil;
+    private boolean turnedAway;
+    private boolean wanted;
+    private int renewals;
     /** The contexts the server gave to keep, by type, and the types it wants sent back */
     private final TreeMap<Integer, byte[]> contexts = new TreeMap<>();
     private final TreeSet<Integer> active = new TreeSet<>();
@@ -157,16 +203,22 @@ final class Sabr {
     private final Map<Sent, Index> indexes = new HashMap<>();
     /** Who hears of a video segment's download (bytes, ms: Auto quality's speeds) */
     private final Ranged.Table table;
+    /** The message of the refusal (HTTP 403) a session throws, which it tells itself (refused): the player's retry
+     * policy tells only the others */
+    static final String TOLD = "told by its session";
+    /** Told at once of a refusal (HTTP 403) it holds the lanes for (on a loader thread): the page renews the streams */
+    private final Runnable refused;
     /** The sound's segments a video answer brought (by SABR's number), for the audio lane */
     private final TreeMap<Integer, byte[]> spares = new TreeMap<>();
     /** The two kinds' lanes (new ones as the player takes the video up again after a failure: revive) */
     private volatile Lane video;
     private volatile Lane audio;
     /** The playhead as the app's thread last told it (ms), when (elapsed ms), and how fast it runs on (0: it stands).
-     * Guarded by the session */
+     * Guarded by the session; the rate it is set to play at (1: normal) */
     private long posMs;
     private long atMs;
     private float speed;
+    private float rate = 1;
     /** A video loaded ahead of its start: an answer is let go once it gave a segment (the viewer may never start it) */
     volatile boolean holding;
     private volatile boolean closed;
@@ -181,9 +233,11 @@ final class Sabr {
     private String said;
     private boolean saidOnce;
 
-    Sabr(String agent, JSONObject sabr, Sent video, Sent audio, long startMs, Ranged.Table table) throws JSONException {
+    Sabr(String agent, JSONObject sabr, Sent video, Sent audio, long startMs, long aheadUs, Ranged.Table table, Runnable refused) throws JSONException {
         this.agent = agent;
         this.table = table;
+        this.refused = refused;
+        mostUs = Math.max(READAHEAD_US, aheadUs);
         url = sabr.getString("url");
         config = config(sabr);
         client = sabr.getJSONObject("client");
@@ -211,11 +265,14 @@ final class Sabr {
         }
     }
 
-    /** The playhead now, each second while it plays or loads: what the player let go behind it is no longer held.
-     * speed: 0 where it stands */
-    synchronized void at(long ms, float speed, long behindUs) {
+    /** The playhead now, each second while it plays or loads, and at each change of the player's: what the player let
+     * go behind it is no longer held. rate: the speed it is set to; moving: the picture moves (else it stands);
+     * wanted: the viewer wants it to play (not paused) */
+    synchronized void at(long ms, float rate, boolean moving, boolean wanted, long behindUs) {
         told(ms);
-        this.speed = speed;
+        this.rate = rate;
+        speed = moving ? rate : 0;
+        this.wanted = wanted;
         video.trim(ms * 1000 - behindUs);
         audio.trim(ms * 1000 - behindUs);
         notifyAll();
@@ -259,6 +316,30 @@ final class Sabr {
         notifyAll();
     }
 
+    /** New streams for the same formats (the address refused, or the server asking for them anew): asked there from
+     * now on, at once, the run each lane holds told as before, no cookie or context of the old ones sent (the page's
+     * SabrEngine.renew). What the page sent cannot be read: the session as it was */
+    synchronized void renew(JSONObject sabr) throws JSONException {
+        String address = sabr.getString("url");
+        JSONObject as = sabr.getJSONObject("client");
+        byte[] decoded;
+        try {
+            decoded = config(sabr);
+        } catch (IllegalArgumentException e) {
+            throw new JSONException("sabr: config is not base64");
+        }
+        url = address;
+        config = decoded;
+        client = as;
+        cookie = null;
+        contexts.clear();
+        active.clear();
+        heldUntil = 0;
+        turnedAway = false;
+        renewals++;
+        notifyAll();
+    }
+
     /** A load begins (SabrSource.open) and is over (its close) */
     synchronized void loading(boolean on) {
         loads += on ? 1 : -1;
@@ -273,7 +354,14 @@ final class Sabr {
     /** A jump to ms: a lane that does not hold it lets its answer go (the player asks anew from there, and would
      * else wait for a read of the old answer to return) */
     void seek(long ms) {
-        told(ms);
+        synchronized (this) {
+            told(ms);
+            // (the server's read-ahead starts anew at a jump, as the time since it the requests tell: 15 s again after
+            // 72 s, seen on the TV with the page's engine; kept, the lanes asked with more ahead than it sends)
+            soughtAt = atMs;
+            serverAheadMs = 0;
+            seeks++;
+        }
         for (Lane lane : new Lane[] { video, audio }) {
             if (!lane.holds(ms * 1000)) {
                 lane.abort(false);
@@ -297,6 +385,41 @@ final class Sabr {
     /** (the session's lock held) */
     private long playhead() {
         return posMs + (long) ((SystemClock.elapsedRealtime() - atMs) * speed);
+    }
+
+    /** Whether a lane holds back the segment that starts at startUs (us), waiting for the playhead (waited; the
+     * player's choice of format lets such a load go: Picker) */
+    synchronized boolean parks(long startUs) {
+        return startUs - playhead() * 1000 >= aheadUs();
+    }
+
+    /** How far ahead of the playhead a lane asks for more (us; the session's lock held): mostUs, no further than the
+     * server means to send */
+    private long aheadUs() {
+        long server = (serverAheadMs > 0 ? serverAheadMs : SERVER_AHEAD_MS) - AHEAD_SLACK_MS;
+        // (faster than normal, as many seconds of watching ahead as at normal speed: more of the video, as the page's
+        // engines load ahead, engine.ts aheadPace; the server's word still the bound)
+        return Math.max(READAHEAD_MIN_US, Math.min((long) (mostUs * Math.max(1f, rate)), server * 1000));
+    }
+
+    /** A video download's speed (bytes/s; the session's lock held) */
+    private void sped(long bytesPerS) {
+        if (speedsKnown == SPEEDS) {
+            System.arraycopy(speeds, 1, speeds, 0, SPEEDS - 1);
+            speedsKnown--;
+        }
+        speeds[speedsKnown++] = bytesPerS;
+    }
+
+    /** The line's speed as the requests tell it: the median of the speeds known (bytes/s; 0: none yet. The session's
+     * lock held) */
+    private long bandwidth() {
+        if (speedsKnown == 0) {
+            return 0;
+        }
+        long[] sorted = Arrays.copyOf(speeds, speedsKnown);
+        Arrays.sort(sorted);
+        return sorted[speedsKnown >> 1];
     }
 
     /** Whether the audio lane still wants the sound's segment `number` (it holds it not) */
@@ -373,6 +496,8 @@ final class Sabr {
         private int empty;
         private int redirects;
         private long waitUntil;
+        /** The session's renewals when waitUntil was set: a renewal ends the wait (the new streams asked at once) */
+        private int waitRenewal;
         /** The segment being given: its index entry, its header, the bytes still to give (-1: until its end is told)
          * and whether it is all given; or, one a video answer brought, its bytes and how far they are given */
         private int k;
@@ -742,7 +867,13 @@ final class Sabr {
                 // (the download as Auto quality judges the line by: the segment a request was made for, from when it
                 // was sent, as the page's engines time theirs; one an answer brought before it was wanted tells nothing)
                 if (isVideo && a.taken == 1 && a.askedAt >= openedAt) {
-                    table.loaded(giving.length, a.takenAt - a.askedAt);
+                    long ms = a.takenAt - a.askedAt;
+                    table.loaded(giving.length, ms);
+                    if (giving.length >= SPEED_BYTES && ms > 0) {
+                        synchronized (Sabr.this) {
+                            sped(giving.length * 1000 / ms);
+                        }
+                    }
                 }
             } else if (expect == k + 1) {
                 // (given from memory: an answer still open brings it too, and is read past it)
@@ -837,9 +968,13 @@ final class Sabr {
                 case Wire.NEXT_REQUEST_POLICY:
                     Wire.Policy policy = new Wire.Policy(p);
                     a.backoffMs = policy.backoffMs;
-                    if (policy.cookie != null) {
-                        synchronized (Sabr.this) {
+                    synchronized (Sabr.this) {
+                        if (policy.cookie != null && a.renewal == renewals) {
                             cookie = policy.cookie;
+                        }
+                        // (how far the server means to send: the video's word, for both lanes, as the page's engine)
+                        if (isVideo && policy.readaheadMs > 0 && a.renewal == renewals && a.sought == seeks) {
+                            serverAheadMs = policy.readaheadMs;
                         }
                     }
                     break;
@@ -848,12 +983,13 @@ final class Sabr {
                     break;
                 case Wire.SABR_REDIRECT:
                     String to = Wire.redirect(p);
-                    if (!to.isEmpty()) {
-                        // (for this session and, told to the page, for the video's next start)
-                        synchronized (Sabr.this) {
+                    // (for this session and, told to the page, for the video's next start; not an address of the streams
+                    // before a renewal)
+                    synchronized (Sabr.this) {
+                        if (!to.isEmpty() && a.renewal == renewals) {
                             url = moved = to;
+                            a.redirected = true;
                         }
-                        a.redirected = true;
                     }
                     break;
                 case Wire.SABR_ERROR:
@@ -866,19 +1002,23 @@ final class Sabr {
                 case Wire.SABR_CONTEXT_UPDATE:
                     Wire.Context context = new Wire.Context(p);
                     synchronized (Sabr.this) {
-                        contexts.put(context.type, context.value);
-                        if (context.byDefault) {
-                            active.add(context.type);
+                        if (a.renewal == renewals) {
+                            contexts.put(context.type, context.value);
+                            if (context.byDefault) {
+                                active.add(context.type);
+                            }
                         }
                     }
                     break;
                 case Wire.SABR_CONTEXT_SENDING_POLICY:
                     Wire.Sending sending = new Wire.Sending(p);
                     synchronized (Sabr.this) {
-                        active.addAll(sending.start);
-                        active.removeAll(sending.stop);
-                        for (int gone : sending.discard) {
-                            contexts.remove(gone);
+                        if (a.renewal == renewals) {
+                            active.addAll(sending.start);
+                            active.removeAll(sending.stop);
+                            for (int gone : sending.discard) {
+                                contexts.remove(gone);
+                            }
                         }
                     }
                     break;
@@ -896,6 +1036,14 @@ final class Sabr {
                 a.in.close();
             } catch (IOException e) {
                 // (read to its end: nothing to lose)
+            }
+            // (one asked before a renewal: its failure and its waits were the old streams'; the new are asked at once,
+            // as the page's engine asks its requests in flight anew there)
+            synchronized (Sabr.this) {
+                if (a.renewal != renewals) {
+                    waitUntil = 0;
+                    return;
+                }
             }
             if (!a.error.isEmpty()) {
                 throw new Refused("sabr " + a.error, "the server's error");
@@ -922,16 +1070,17 @@ final class Sabr {
             }
             // (the wait from when its last segment was in: the answer's end is read only as the next one is wanted)
             waitUntil = redirected ? 0 : (a.taken > 0 ? a.takenAt : SystemClock.elapsedRealtime()) + Math.max(a.backoffMs, 1000L * empty);
+            waitRenewal = a.renewal;
         }
 
         /** The wait before segment k is asked for, by the page's rule for a track (its pump): what follows the run
-         * held is asked for only once less than READAHEAD_US of the run lies ahead of the playhead (the server
-         * answers one asked sooner with nothing, and after a few of those the video would be given up). Woken as
-         * the playhead is told. The audio lane's segment as a video answer brought it meanwhile (null: none) */
+         * held is asked for only once less than aheadUs of the run lies ahead of the playhead (the server answers one
+         * asked sooner with nothing, and after a few of those the video would be given up). Woken as the playhead is
+         * told. The audio lane's segment as a video answer brought it meanwhile (null: none) */
         private byte[] waited() throws IOException {
             synchronized (Sabr.this) {
                 Index x = index;
-                while (!closed && !cut && x != null && last >= 0 && k == last + 1 && x.endUs(last) - playhead() * 1000 >= READAHEAD_US) {
+                while (!closed && !cut && x != null && last >= 0 && k == last + 1 && parks(x.endUs(last))) {
                     waiting++;
                     try {
                         Sabr.this.wait();
@@ -948,23 +1097,69 @@ final class Sabr {
             }
         }
 
+        /** Refused (HTTP 403): no request for EXPIRED_WAIT_MS, nor while the viewer has the video paused, unless new
+         * streams come first (renew). Woken as the player's state is told (the viewer's play among it), at a jump, at
+         * a renewal */
+        private void held() throws IOException {
+            synchronized (Sabr.this) {
+                for (;;) {
+                    if (closed || cut) {
+                        throw new InterruptedIOException("sabr let go");
+                    }
+                    long hold = heldUntil - SystemClock.elapsedRealtime();
+                    if (hold <= 0 && (wanted || !turnedAway)) {
+                        return;
+                    }
+                    // (as a wait for the playhead: no report is due for it, resting)
+                    waiting++;
+                    try {
+                        Sabr.this.wait(Math.max(hold, 0));
+                    } catch (InterruptedException e) {
+                        throw new InterruptedIOException("sabr wait cut");
+                    } finally {
+                        waiting--;
+                    }
+                }
+            }
+        }
+
         /** A request for segment k on (-1: the format's init segment, then on from the playhead) */
         private void ask(int k) throws IOException {
-            long wait = waitUntil - SystemClock.elapsedRealtime();
-            if (wait > 0) {
-                try {
-                    Thread.sleep(wait);
-                } catch (InterruptedException e) {
-                    throw new InterruptedIOException("sabr wait cut");
+            held();
+            // (the server's wait, ended by a renewal, which notifies the session: re-checked against its end and the
+            // renewals at each wake, so neither a wake before the wait nor a stray one is lost or taken for one)
+            synchronized (Sabr.this) {
+                for (;;) {
+                    long wait = waitUntil - SystemClock.elapsedRealtime();
+                    if (wait <= 0 || waitRenewal != renewals) {
+                        break;
+                    }
+                    if (closed || cut) {
+                        throw new InterruptedIOException("sabr let go");
+                    }
+                    try {
+                        Sabr.this.wait(wait);
+                    } catch (InterruptedException e) {
+                        throw new InterruptedIOException("sabr wait cut");
+                    }
                 }
             }
             byte[] body;
             String to;
             Sent soundAsked;
+            int renewal;
+            int sought;
             synchronized (Sabr.this) {
                 soundAsked = audio.format;
+                renewal = renewals;
+                sought = seeks;
+                long now = SystemClock.elapsedRealtime();
                 Wire.Ask ask = new Wire.Ask();
                 ask.playerMs = playerMs(k);
+                ask.rate = rate;
+                ask.elapsedMs = now - bornAt;
+                ask.sinceSeekMs = now - soughtAt;
+                ask.bandwidth = bandwidth();
                 ask.tracks = isVideo ? 2 : 1;
                 ask.video = id(video.format);
                 ask.audio = id(audio.format);
@@ -1012,14 +1207,33 @@ final class Sabr {
                 int status = http.status();
                 answered = true;
                 if (status == 403) {
-                    throw new Refused("expired", "sabr answer 403");
+                    // (told to the page as an address refused, and asked again by the player's retry once the hold
+                    // is over, the picture playing on what is loaded meanwhile; one asked before a renewal tells the
+                    // new streams nothing: no hold, asked again at the player's next try, of the new address)
+                    synchronized (Sabr.this) {
+                        if (renewal != renewals) {
+                            throw new IOException("sabr answer 403 to the streams before");
+                        }
+                        heldUntil = SystemClock.elapsedRealtime() + EXPIRED_WAIT_MS;
+                        turnedAway = true;
+                    }
+                    // (told by the session with its hold, never one without the other: Media3 drops the error of a
+                    // load it let go meanwhile (a jump, a track made anew) unheard, and a hold the page was not told
+                    // of would keep the next load waiting, to be refused again before any renewal)
+                    refused.run();
+                    throw new HttpDataSource.InvalidResponseCodeException(403, TOLD, null, http.headers(), new DataSpec(Uri.parse(to)), new byte[0]);
                 }
                 if (status < 200 || status >= 300) {
                     throw new IOException("sabr answer " + status);
                 }
+                synchronized (Sabr.this) {
+                    turnedAway = false;
+                }
                 Answer made = new Answer(http, new BufferedInputStream(http.body(), 16384), to);
                 made.askedAt = askedAt;
                 made.soundFormat = soundAsked;
+                made.renewal = renewal;
+                made.sought = sought;
                 answer = made;
                 expect = k < 0 ? 0 : k + 1;
             } catch (IOException e) {

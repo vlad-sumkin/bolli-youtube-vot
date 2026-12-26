@@ -248,23 +248,24 @@ assert.equal(typeof votPlayer.VotAudioPlayer, 'function');
 // 10. Real build artifact sanity checks
 assert.ok(fs.existsSync(path.join(TSC_ROOT, 'vot/controller.js')));
 assert.ok(fs.existsSync(path.join(ROOT, 'apps/bolli-youtube/app-rest.js')));
+assert.ok(fs.existsSync(path.join(ROOT, 'apps/bolli-youtube/app-more.js')));
 assert.ok(fs.existsSync(path.join(ROOT, 'apps/bolli-youtube/app-start.js')));
 assert.ok(fs.existsSync(path.join(ROOT, 'apps/bolli-youtube/logo-yt.webp')));
 assert.ok(fs.existsSync(path.join(ROOT, 'apps/bolli-youtube/icon-yt-130.png')));
 
 // 11. Upstream Hook Integrity Guard (verifies upstream updates did not drop VOT hooks)
 const hookChecks = [
-    ['apps/bolli-youtube/appinfo.json', ['icon-yt-80.png', 'icon-yt-130.png', '#ffffff']],
+    ['apps/bolli-youtube/appinfo.json', ['icon-yt-80.png', 'icon-yt-130.png', '#ffffff', '"handlesRelaunch": true']],
     ['src/youtube/api/version-check.ts', ["var CHECK_URL = 'https://raw.githubusercontent.com/vlad-sumkin/bolli-youtube-vot/updates';"]],
     ['src/youtube/api/update.ts', ["var LIST = 'https://raw.githubusercontent.com/vlad-sumkin/bolli-youtube-vot/updates/apps.json';"]],
-    ['src/youtube/api/prefs.ts', ["where: 'player', action: 'vot'", "logo: 'youtube'", "homeIcon: 'youtube'"]],
+    ['src/youtube/api/prefs.ts', ["where: 'player', action: 'vot'", "logo: 'youtube'", "homeIcon: 'youtube'", 'videoClockEnd', 'longTitles']],
     ['src/youtube/core/i18n.ts', ["load<string>(LANGUAGE_KEY) || 'ru'"]],
     ['src/youtube/vot/i18n.ts', ['Русская озвучка видео (VOT)']],
     ['src/youtube/ui/home-screen.ts', ["APP_COLOR = '#ffffff'"]],
     ['src/youtube/ui/logo.ts', ['logo-yt']],
     ['src/youtube/ui/toast.ts', ['export function hideToast']],
     ['src/youtube/views/shortcuts.ts', ["player('vot'", "go('playlists'"]],
-    ['src/youtube/views/settings.ts', ['votSettingsGroup']],
+    ['src/youtube/views/settings.ts', ['votSettingsGroup', 'End time under the clock', 'Long titles']],
     ['src/youtube/vot/settings.ts', ['providerItem', 'google']],
     ['src/youtube/player/own-player.ts', ['votContext():', 'captions:', 'votOnVideoChange();']],
     ['services/org.bolli.youtube.vot/service.js', ['edgeTts', 'translate.googleapis.com']],

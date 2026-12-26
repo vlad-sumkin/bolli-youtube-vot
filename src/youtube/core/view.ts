@@ -19,10 +19,6 @@ export interface View extends KeyHandler {
     drawAhead?(): void;
     /** Pushed screens: called when Back leaves it (stop timers, ignore late replies) */
     destroy?(): void;
-    /** True when focus is on the top element, so Up moves to the menu */
-    atTop?(): boolean;
-    /** True while the user is down in the content: the menu slides away */
-    menuHidden?(): boolean;
     /** False while the menu has focus: the view then shows no focus of its own */
     setFocused?(focused: boolean): void;
     /** Draws its focus or not, and nothing else (Settings › Theme's live preview of the highlight on the screen behind) */

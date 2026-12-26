@@ -28,7 +28,7 @@
 
 import { firstPicture, h, setClass, setShown, setSrc, setText, toggleClass } from '../core/dom.js';
 import { tr } from '../core/i18n.js';
-import { KEY, ownPress } from '../core/keys.js';
+import { heldRepeat, KEY, ownPress, restLeft, restMs } from '../core/keys.js';
 import { takesPointer } from '../core/pointer.js';
 import { Page, thumbnail, toastOf, Video } from '../api/feed.js';
 import { aiAction, AiWhy } from '../api/aislist.js';
@@ -205,10 +205,11 @@ export class ShortsView {
     private hinted = false;
     /** Incremented per opening, so late answers are dropped */
     private gen = 0;
-    /** A Short to start (playSoon: after the key's frame, or once a held key's repeats rest), its timer, and the two
-     * steps made once (no function made per key) */
+    /** A Short to start (playSoon: after the key's frame, or once a held key's repeats or quick taps rest), its timer,
+     * its frame asked (let go by a later step's wait), and the two steps made once (no function made per key) */
     private playWanted = false;
     private playTimer = 0;
+    private frame = 0;
     private go: () => void;
     private afterFrame: () => void;
     /** The column, its swap on its way (drawn anew out of sight, then in: 0 none), the way it slides ('up', 'down'), and
@@ -242,6 +243,7 @@ export class ShortsView {
             self.ask(short);
         };
         this.afterFrame = function (): void {
+            self.frame = 0;
             clearTimeout(self.playTimer);
             self.playTimer = setTimeout(self.go, 0) as unknown as number;
         };
@@ -344,6 +346,7 @@ export class ShortsView {
         this.tries = 0;
         this.spent = false;
         clearTimeout(this.retryTimer);
+        this.retryTimer = 0;
         this.hinted = false;
         this.progressTo(0);
         this.show();
@@ -426,10 +429,12 @@ export class ShortsView {
         this.ringTimer = 0;
         clearTimeout(this.glowTimer);
         clearTimeout(this.playTimer);
+        cancelAnimationFrame(this.frame);
         clearTimeout(this.columnTimer);
         this.columnTimer = 0;
         setClass(this.column, COLUMN_CLASSES['']);
         clearTimeout(this.retryTimer);
+        this.retryTimer = 0;
         this.wait(false);
         this.closeAll();
         setShown(this.el, false);
@@ -628,8 +633,9 @@ export class ShortsView {
 
     /** The previous (by -1) or next Short: what is open closed, the column slides; it is drawn and the Short started
      * after the frame (a held key's repeats, key and not a press of its own: once they stop, the column not sliding); at
-     * the end, the sequence's next part is waited for (asked anew); before the first, the video the Shorts came from (a
-     * press of its own only: a held Up stays); stay: the focus kept where it is (a Short that ended: no key moved it) */
+     * the end, the sequence's next part is waited for (asked anew; not by a held key's repeats); before the first, the
+     * video the Shorts came from (a press of its own only: a held Up stays); stay: the focus kept where it is (a Short
+     * that ended: no key moved it) */
     step(by: number, key: boolean, stay?: boolean): void {
         var press = !key || ownPress();
         var to = this.at + by;
@@ -641,13 +647,24 @@ export class ShortsView {
         }
         if (to >= this.list.length) {
             // (Down on the last: the part waited for, a loading sign meanwhile, then on by itself; a series given up asked
-            // anew, by a press of its own only: a held Down's repeats asked it back to back, one per repeat; before the
-            // sidebar's first Short has come, dropped: the part waited for stepped past that Short as it came)
-            if (by > 0 && press && this.list.length) {
-                this.tries = 0;
-                this.spent = false;
+            // anew by a press of its own only: a held Down's repeats asked it back to back, one per repeat; one of quick
+            // taps waits as a press does, for what is asked or for its retry, no pause cut short; before the sidebar's
+            // first Short has come, dropped: the part waited for stepped past that Short as it came)
+            if (by > 0 && (press || !heldRepeat() && !this.spent) && this.list.length) {
+                if (press) {
+                    this.tries = 0;
+                    this.spent = false;
+                }
                 this.wait(true);
-                this.more();
+                if (press || !this.retryTimer) {
+                    this.more();
+                }
+                // (one of quick taps: the Short they stopped on, not started yet, waits as for a next tap, so a part
+                // coming meanwhile takes them on past it instead of it starting to be thrown away; on the TV 2026-12-19
+                // the 9th of 15 taps met the end of the first part and was dropped, the 8th's Short started)
+                if (this.playWanted) {
+                    this.playSoon(key ? restMs(SLIDE_MS) : 0);
+                }
             }
             return;
         }
@@ -678,11 +695,15 @@ export class ShortsView {
             this.hinted = true;
             setShown(this.hint, false);
         }
-        if (press) {
+        // (Settings › Speed › Slide animations off: none, drawn after the key's frame as a held key's repeats are: go)
+        if (press && prefs().slides) {
             this.slideColumn(by > 0 ? 'up' : 'down');
         }
         this.mark();
-        this.playSoon(press);
+        // (quick taps: once they rest past the gap a next one may come in, keys.ts restMs; with the slide's length each
+        // started its Short, the next throwing it away: 15 taps 0.19 s apart started 14, ~50 requests, on the TV
+        // 2026-12-18, where the last one now starts ~0.1 s later)
+        this.playSoon(key ? restMs(SLIDE_MS) : 0);
         // (also from a held key's repeats, which start nothing: near the end, more on its way)
         this.more();
     }
@@ -831,7 +852,7 @@ export class ShortsView {
     // ---- what shows
 
     /** The column's texts slide out (dir: 'up', as Down; 'down'), are drawn anew once out of sight (COLUMN_MS) and slide
-     * back in: each half its layer moved whole, its texts drawn once between them */
+     * back in: each half its layer moved whole, its texts drawn once between them. */
     private slideColumn(dir: string): void {
         this.columnWay = dir;
         setClass(this.column, COLUMN_CLASSES['out-' + dir]);
@@ -839,15 +860,17 @@ export class ShortsView {
         this.columnTimer = setTimeout(this.swap, COLUMN_MS) as unknown as number;
     }
 
-    /** The Short shown drawn (where its column does not slide) and started: after the key's frame for a press of its own
-     * (press), once the keys rest for a held key's repeats (each would draw and start one) */
-    private playSoon(press: boolean): void {
+    /** The Short shown drawn (where its column does not slide) and started: after the key's frame (wait 0), else once
+     * the keys rest this long (ms: a held key's repeats, quick presses; each would draw and start one) */
+    private playSoon(wait: number): void {
         clearTimeout(this.playTimer);
+        cancelAnimationFrame(this.frame);
+        this.frame = 0;
         this.playWanted = true;
-        if (press) {
-            requestAnimationFrame(this.afterFrame);
+        if (wait) {
+            this.playTimer = setTimeout(this.go, wait) as unknown as number;
         } else {
-            this.playTimer = setTimeout(this.go, SLIDE_MS) as unknown as number;
+            this.frame = requestAnimationFrame(this.afterFrame);
         }
     }
 
@@ -928,6 +951,7 @@ export class ShortsView {
             return;
         }
         clearTimeout(this.retryTimer);
+        this.retryTimer = 0;
         this.asking = true;
         var gen = this.gen;
         var self = this;
@@ -957,8 +981,13 @@ export class ShortsView {
             self.tries = 0;
             self.spent = false;
             if (self.waiting) {
+                // (waited on by quick taps that still come: the next Short once they rest, as each tap's)
+                var rest = restLeft();
                 self.wait(false);
                 self.step(1, false);
+                if (rest) {
+                    self.playSoon(rest);
+                }
             } else {
                 // (still near the end: the next part, one at a time)
                 self.more();
@@ -986,7 +1015,10 @@ export class ShortsView {
             }
             return;
         }
-        this.retryTimer = setTimeout(function () { self.more(); }, RETRY_MS[this.tries++]) as unknown as number;
+        this.retryTimer = setTimeout(function () {
+            self.retryTimer = 0;
+            self.more();
+        }, RETRY_MS[this.tries++]) as unknown as number;
     }
 
     /** Down waits on the last Short for more (on), the player's loading sign in the box meanwhile, or no longer */

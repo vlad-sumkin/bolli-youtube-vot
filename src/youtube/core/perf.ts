@@ -7,7 +7,9 @@
 //   stalls: [time, channel, what was done] a live picture that stood still
 //   net:    [time, what the TV's connection manager said, and when it was asked]
 //   rest:   ms each piece of the rest of the app's script held the page as it was read (core/rest.ts)
-// Costs one 100 ms timer (while the app shows) and one animation frame per key press.
+// Costs one animation frame per key press, and one 100 ms timer while the app is in front: for its start's first 300
+// ticks in front only (30 s, a little longer where the start lags: a late tick counts as one; no timer for the rest of
+// a run while nothing happens), and with no end from a bench's __bolli.watchLags() on.
 
 export interface Perf {
     start: number;
@@ -19,9 +21,14 @@ export interface Perf {
     stalls: (string | number)[][];
     net: (string | number)[][];
     rest: number[];
+    /** A bench's call: the lags watched from now on, with no end (still paused while the app is hidden). The page then
+     * keeps the 100 ms timer until the app is started again: a bench that counts timers counts it */
+    watchLags?: () => void;
 }
 
 var MAX = 300;
+/** The lag watch's ticks at a start: 30 s in front, or a little longer where ticks come late */
+var WATCH_TICKS = 300;
 
 var perf: Perf = {
     start: Date.now(),
@@ -46,6 +53,7 @@ export function initPerf(): void {
     (window as unknown as { __bolli: Perf }).__bolli = perf;
     var last = 0;
     var timer = 0;
+    var left = WATCH_TICKS;
     var watch = function () {
         last = Date.now();
         timer = setInterval(function () {
@@ -55,16 +63,28 @@ export function initPerf(): void {
                 push(perf.lags, [now - lag, lag]);
             }
             last = now;
+            // (the last of its ticks: the timer ends)
+            if (--left <= 0) {
+                clearInterval(timer);
+                timer = 0;
+            }
         }, 100) as unknown as number;
     };
     // Paused in the background (preloaded, or another app in front): nothing
     // to measure, and it would wake the TV ten times a second
     document.addEventListener('visibilitychange', function () {
         clearInterval(timer);
-        if (!document.hidden) {
+        timer = 0;
+        if (!document.hidden && left > 0) {
             watch();
         }
     });
+    perf.watchLags = function () {
+        left = Infinity;
+        if (!timer && !document.hidden) {
+            watch();
+        }
+    };
     if (!document.hidden) {
         watch();
     }

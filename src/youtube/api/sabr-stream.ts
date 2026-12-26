@@ -611,6 +611,8 @@ export function streamRequest(page: Window, whole?: boolean): StreamRequest | nu
         var mine = made;
         var worker = whole ? unspentAtHand(mine) : mine.idle.pop() || mine.make();
         if (!worker) {
+            // (read by the page this once; a worker made for the next)
+            spare(mine);
             return null;
         }
         mine.out++;

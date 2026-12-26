@@ -8,11 +8,13 @@
 // failure, nor on webOS TV 2.x (keepPipeline); released when another player needs the TV's decoder or the app goes
 // to the background (releasePipeline). One player video, so one pipeline.
 
-import { oldEngine } from '../core/platform.js';
+import { android, oldEngine } from '../core/platform.js';
 import { unloadVideo } from './video.js';
 import { kindOf, sourceMime } from '../api/streams.js';
 import { note, ranges } from './play-log.js';
-import { pace, ScaledBuffer, timeOf, toContent, toMedia } from './pace.js';
+import { bufferedEnd, SWITCH_MIN_S } from './engine.js';
+import { contentIn, pace, plainTimes, ScaledBuffer, seekVideo, setOrigin, timeOf, toContent, toMedia } from './pace.js';
+import { silenceBeside, SILENT_MIME } from './silence.js';
 import { SoundStandIn } from './sound.js';
 
 /** Fallback wait for a kept pipeline's seek to 0 to fire 'seeking' (it normally fires at once) */
@@ -23,8 +25,14 @@ var SETTLED_POLL_MS = 250;
  * does not reach the TV's media pipeline, which then plays its stale data (e.g. a stopped preview's picture) at the
  * next video's start; a seek elsewhere flushes it */
 export var OFF_START_S = 0.01;
+/** Past this place (media s) a new pace empties the pipeline instead: each one goes in past the last, and over a long
+ * film the times would grow past what a TV's 32-bit clock at 90 kHz counts (13 h) */
+var PACES_TO = 20000;
 
 export class Pipeline {
+    /** Media Source's buffers: the picture's and the sound's */
+    own: SourceBuffer[] = [];
+    /** What the engine using it plays into, as they are or by what stands in for them (dress) */
     buffers: SourceBuffer[] = [];
     /** Number of videos it has played */
     uses = 1;
@@ -33,11 +41,21 @@ export class Pipeline {
     /** The duration the engine set (s; 0 none): the TV's media pipeline restores a stale duration of its own when the
      * first data goes into a kept pipeline, so it is set again (keepLength) */
     length = 0;
-    /** The pace its media's times are told at (pace.ts; 1: normal) */
+    /** The pace and the origin its media's times are told at (pace.ts; 1 and 0: normal) */
     pace = 1;
+    origin = 0;
     /** Where the length was lowered to the picture's end, the sound past it (s; -1 none), until the stream's end is
      * asked again (engine.ts evenEnds: a TV that kept the sound past it is not asked again) */
     cutAt = -1;
+    /** The TV was told that the stream ends (engine.ts tellEnd): on webOS 1-2 it takes nothing more (fullBy) */
+    told = false;
+    /** Gives the sound's buffer its next silence, where it is no engine's (silence.ts: beside a picture alone, or at
+     * another pace); null: none to give */
+    quiet: (() => void) | null = null;
+    /** Left for the same video to go on in (leaveFor) */
+    same = false;
+    /** Playing on at the pace before, until its engine's first seek finds its media in there (jumpWaits) */
+    waits = false;
 
     constructor(public video: HTMLVideoElement, public source: MediaSource, public kinds: string[], public url: string) {}
 }
@@ -74,24 +92,18 @@ function usable(p: Pipeline): boolean {
     return p.source.readyState !== 'closed' && p.video.getAttribute('src') === p.url && !p.video.error;
 }
 
-/** The kept pipeline takes formats of these kinds */
-function fits(kinds: string[]): boolean {
-    return !!current && kept && usable(current) && kinds.join() === current.kinds.join();
-}
-
-/** The kind a paced pipeline's sound is: it has no audio buffer (pace.ts, sound.ts) */
-var STAND_IN = 'sound stand-in';
-
-/** The kinds of buffers formats of these mimes ([video, audio]) need: while paced, the video's and the sound's
- * stand-in (a pipeline of a kind of its own: one made at normal speed is never paced, nor the other way) */
+/** The kinds of buffers formats of these mimes ([video, audio]) need. At a pace of its own the sound's takes silence
+ * (dress), so that normal speed goes on in the same pipeline. AAC's: silence in Dolby's own could have a receiver play
+ * that signal and not the stand-in's sound (not tried), so a video in Dolby gets a fresh pipeline to
+ * its first pace, and goes on in AAC back at normal (own-player.ts repace) */
 function kindsOf(mimes: string[]): string[] {
-    return pace() !== 1 ? [kindOf(mimes[0]), STAND_IN] : mimes.map(kindOf);
+    return (pace() !== 1 && mimes.length > 1 ? [mimes[0], SILENT_MIME] : mimes).map(kindOf);
 }
 
 /** Whether a start of formats of these mimes takes the kept pipeline (else a fresh one opens: openPipeline); soon: of
  * one to come, the pipeline there now as kept by then (one playing is kept as the player stops) */
 export function takesKept(mimes: string[], soon?: boolean): boolean {
-    return soon ? sameKinds(mimes) === true : fits(kindsOf(mimes));
+    return (soon || kept) && sameKinds(mimes) === true;
 }
 
 /** Whether formats of these mimes would replace the pipeline there is (another kind: tearing it down blocks ~1 s) */
@@ -111,10 +123,10 @@ export function pictureKind(): string {
 
 /** A pipeline for mimes ([video, audio]) on video, at time 0 like a new one: the kept one if its buffers fit (emptied;
  * announced as a load, its metadata already in), else a fresh one once its Media Source opens; rejects if Media Source
- * refuses the mimes */
+ * refuses the mimes. The picture's mime alone (an old engine's preview without sound): silence beside it */
 export function openPipeline(video: HTMLVideoElement, mimes: string[], seeks?: boolean): Promise<Pipeline> {
     var ask = ++asks;
-    if (!fits(kindsOf(mimes))) {
+    if (!takesKept(mimes)) {
         return fresh(video, mimes);
     }
     // (the latest request's word: the emptying under way makes no seek of its own for an engine that seeks first)
@@ -126,7 +138,7 @@ export function openPipeline(video: HTMLVideoElement, mimes: string[], seeks?: b
             return Promise.reject('stale');
         }
         if (current !== pipe || !kept || !usable(pipe) || !repaced(pipe)) {
-            return fresh(video, mimes);
+            return fresh(video, mimes, true);
         }
         // (left where the last video stood for an engine that was to seek first: back to the start for one that is not)
         var back = unsought && !seeks ? toStart(video) : null;
@@ -150,6 +162,13 @@ export function openPipeline(video: HTMLVideoElement, mimes: string[], seeks?: b
     });
 }
 
+/** A fresh pipeline in place of the one an engine plays on (its buffers cannot be emptied: live-engine.ts reopen). The
+ * element, paused as its source is replaced, plays on where it did; a viewer's pause stays */
+export function replacePipeline(video: HTMLVideoElement, mimes: string[]): Promise<Pipeline> {
+    asks++;
+    return fresh(video, mimes, true);
+}
+
 /** The start to come seeks first thing itself: the player's word (own-player.ts start: a start's place is known
  * before its streams are, and its engine asks for the pipeline only once they have come), given right after the last
  * engine's stop. The emptying under way then makes no seek back to the start for it, as for an engine that asks
@@ -164,8 +183,19 @@ export function seeksNext(): void {
     }
 }
 
-/** A new pipeline on video, once its Media Source opens */
-function fresh(video: HTMLVideoElement, mimes: string[]): Promise<Pipeline> {
+/** A new pipeline on video, once its Media Source opens. goesOn: an element that plays, paused as its source is
+ * replaced, plays on */
+function fresh(video: HTMLVideoElement, mimes: string[], goesOn?: boolean): Promise<Pipeline> {
+    var plays = goesOn && !video.paused;
+    // One kept paused and emptied for a next start whose formats it does not fit (AC-3 after AAC, a codec change) is
+    // told to play as its source is replaced: this TV then lets it go as a playing one, in 0.14-0.26 s in 8 of 18 starts,
+    // not the paused one's ~0.95 s, which held the page's thread and the start's first request with it (2026-12-19,
+    // old against new in turn: the picture 1.77 s after the start against 2.0 s, the median of 18; none later). The
+    // last video moves 1-5 frames as it goes (/proc/lxvo), and its sound may with them: in three rounds at the TV the
+    // owner heard nothing, and muting it gained nothing. Not one still emptying, nor in Android's web view, whose
+    // pipelines were not measured (own-player.ts playOut, the same for a close in HDR)
+    var asPlaying = !!current && kept && !emptying && video.paused && !android();
+    var had = !!current;
     // A source replaced before it opened is let go with its address (else the browser keeps it)
     if (current) {
         URL.revokeObjectURL(current.url);
@@ -180,13 +210,13 @@ function fresh(video: HTMLVideoElement, mimes: string[]): Promise<Pipeline> {
         return Promise.reject('media');
     }
     var pipe = current = new Pipeline(video, source, kindsOf(mimes), url);
-    pipe.pace = pace();
     kept = false;
     left = null;
     // An emptying under way is moot: its source is replaced now
     emptyings++;
     emptying = playAsked = false;
     ownSeek = unsought = false;
+    setOrigin(0);
     pipelineStats.fresh++;
     note('pipeline fresh');
     return new Promise<Pipeline>(function (resolve, reject) {
@@ -195,36 +225,98 @@ function fresh(video: HTMLVideoElement, mimes: string[]): Promise<Pipeline> {
             source.removeEventListener('sourceopen', opened);
             URL.revokeObjectURL(url);
             try {
-                // (paced: the video's buffer times converted and its init rescaled, the sound by the stand-in, made
-                // only then; at normal speed the buffers as they are. Each under the name this Media Source takes its
-                // format by: an HDR format's is not everywhere the app's own, api/streams.ts sourceMime)
-                pipe.buffers = pipe.kinds[1] === STAND_IN ? [new ScaledBuffer(source.addSourceBuffer(sourceMime(mimes[0]))) as unknown as SourceBuffer,
-                    new SoundStandIn(video) as unknown as SourceBuffer] : mimes.map(function (m) { return source.addSourceBuffer(sourceMime(m)); });
+                // (each under the name this Media Source takes its format by: an HDR format's is not everywhere the
+                // app's own, api/streams.ts sourceMime. A picture alone, webOS 1-2's previews without sound, has a
+                // silent track beside it)
+                pipe.own = [mimes[0], pace() === 1 && mimes[1] || SILENT_MIME].map(function (m) { return source.addSourceBuffer(sourceMime(m)); });
+                dress(pipe);
             } catch (e) {
                 reject('media');
                 return;
             }
-            // Its own listeners (the buffers outlive the engines): passed on to the engine using it
-            pipe.buffers.forEach(function (sb, i) {
+            // Its own listeners (the buffers outlive the engines): passed on to the engine using it, the silence before
+            // that (the engine's next seek and told length wait for it: quieting)
+            pipe.own.forEach(function (sb, i) {
                 sb.addEventListener('updateend', function () {
-                    keepLength(pipe);
-                    if (pipe.onUpdate) {
-                        pipe.onUpdate(i);
+                    if (pipe.quiet) {
+                        pipe.quiet();
                     }
+                    updated(pipe, pipe.quiet ? 0 : i);
                 });
             });
             resolve(pipe);
         };
         source.addEventListener('sourceopen', opened);
-        // The previous pipeline goes as its source is replaced
+        if (asPlaying) {
+            play(video);
+        }
+        // The previous pipeline goes as its source is replaced (the new one paused by it: the player plays it)
+        var t = Date.now();
         video.src = url;
+        if (had) {
+            note('pipeline let go', (Date.now() - t) + ' ms' + (asPlaying ? ', played first' : ''));
+        }
+        if (plays) {
+            play(video);
+        }
     });
+}
+
+/** pipe's buffers as its engine sees them at the pace and the origin in force (pace.ts): Media Source's own at normal
+ * speed from a video's start, else wrapped. At another pace the engine's sound goes to the stand-in; a buffer the engine
+ * has nothing for takes silence, as it is (made at the media's own times) */
+function dress(pipe: Pipeline): void {
+    var paced = pace() !== 1 && pipe.kinds.length > 1;
+    var own = pipe.own;
+    var played = paced ? 1 : pipe.kinds.length;
+    gone(pipe);
+    pipe.buffers = own.slice(0, played).map(function (sb) { return plainTimes() ? sb : new ScaledBuffer(sb) as unknown as SourceBuffer; });
+    if (paced) {
+        pipe.buffers.push(new SoundStandIn(pipe.video, function () { updated(pipe, 1); }) as unknown as SourceBuffer);
+    }
+    pipe.quiet = own[played] ? silenceBeside(pipe.source, own[0], own[played], toMedia(0), paced) : null;
+    pipe.pace = pace();
+    pipe.origin = toMedia(0);
+}
+
+/** Buffer i of pipe has finished updating */
+function updated(pipe: Pipeline, i: number): void {
+    keepLength(pipe);
+    if (pipe.onUpdate) {
+        pipe.onUpdate(i);
+    }
+}
+
+/** Whether pipe's silence is just going in (the engine's own buffers may be idle: no seek, length or end meanwhile; its
+ * onUpdate comes after) */
+export function quieting(pipe: Pipeline | null): boolean {
+    return !!pipe && !!pipe.quiet && pipe.own[1].updating;
+}
+
+/** Whether an engine's first seek, to t (content s), waits (Pipeline.waits): until the picture has its first media there.
+ * Asked before, a 4K picture stood ~0.2 s longer; asked with the sound and half a second more in, it was ~1 s later at
+ * its new pace (the 2017 TV, 60 changes). jumped: the viewer's own jump meanwhile, which waits for nothing (the
+ * signed-in engine holds its picture back until that seek is asked: jumpAhead) */
+export function jumpWaits(pipe: Pipeline, t: number, jumped: boolean): boolean {
+    return pipe.waits = pipe.waits && !jumped && bufferedEnd(pipe.buffers[0].buffered, t, 0.04) <= t;
+}
+
+/** Whether pipe's Media Source has closed under its engine, as after a media error: its buffers are let go, and reading
+ * one throws (on the TV, 2026-12-06: 16 uncaught from the live engine's trim and 17 from the signed-in engine's
+ * removable in 8 s, one a tick; issue #19's webOS 1.4 TV, where the element may still say it can play meanwhile). The
+ * error is the element's to tell, the engine's failure. Each entry into an engine from outside returns on this (all four
+ * engines use it): the tick (pump), a buffer's update, the element's events that read a buffer (seeked, settle, a
+ * jump's landing), a request's answer and its bytes, live's trim */
+export function sourceClosed(pipe: Pipeline | null): boolean {
+    return !!pipe && pipe.source.readyState === 'closed';
 }
 
 /** Sets the video's duration (s) for the engine playing on pipe, and keeps it (throws as MediaSource.duration does) */
 export function setLength(pipe: Pipeline, length: number): void {
     pipe.length = length;
-    pipe.source.duration = toMedia(length);
+    if (!quieting(pipe)) {
+        pipe.source.duration = toMedia(length);
+    }
 }
 
 /** Sets the video's duration (s) as setLength does (not below what is buffered), now, or on the next updateend while a
@@ -239,7 +331,7 @@ export function setLengthSoon(pipe: Pipeline, length: number): void {
  * start: a start's window raised to a segment that ran longer than its nominal length) */
 function keepLength(pipe: Pipeline): void {
     var source = pipe.source;
-    if (!pipe.length || source.readyState !== 'open' || pipe.buffers.some(function (sb) { return sb.updating; })) {
+    if (!pipe.length || source.readyState !== 'open' || pipe.buffers.some(function (sb) { return sb.updating; }) || quieting(pipe)) {
         return;
     }
     pipe.buffers.forEach(function (sb) {
@@ -257,7 +349,8 @@ function keepLength(pipe: Pipeline): void {
 }
 
 /** The engine about to be stopped leaves a pipeline that is not to be kept (keepPipeline): 'now', it gives way to
- * formats of another kind on the video it plays (leaveFor); 'soon', it goes right after (leaveSoon) */
+ * formats of another kind on the video it plays (leaveFor); 'soon', it goes right after (leaveSoon). Or it is kept for the
+ * same video: 'same', or 'on', playing on until the next engine's seek, neither paused nor emptied */
 var leaving = '';
 /** The pipeline a stopped engine left playing, to go (keepPipeline; null: none): the next fresh one replaces it, or
  * letGoLeft lets it go. Never handed to another engine. */
@@ -268,9 +361,12 @@ var left: Pipeline | null = null;
  * the video plays, the one there is not kept (paused, emptied: torn down a moment later by the next engine, this TV
  * takes a full second for it half the time, video.ts unloadVideo) but left playing for the next engine's fresh one
  * to replace, which that engine opens as it loads, its first requests already sent (dash.ts load); a caller whose
- * next engine comes later lets it go itself (letGoLeft) */
-export function leaveFor(video: HTMLVideoElement, mimes: string[]): void {
-    leaving = replacesPipeline(mimes) && !video.paused ? 'now' : '';
+ * next engine comes later lets it go itself (letGoLeft). same: the video there goes on: at another pace, where the
+ * pipeline takes it, by a jump (keepPipeline; not on webOS 1-2, which keep none) */
+export function leaveFor(video: HTMLVideoElement, mimes: string[], same?: boolean): void {
+    var takes = sameKinds(mimes);
+    leaving = takes === false ? video.paused ? '' : 'now' : !takes || !same ? '' :
+        (current!.waits || current!.pace !== pace()) && !oldEngine() && video.currentTime < PACES_TO ? 'on' : 'same';
 }
 
 /** Told before an engine is stopped whose pipeline is to go right after the stop (the player closing on a picture in
@@ -311,6 +407,11 @@ export function letGoLeft(video: HTMLVideoElement): boolean {
 export function keepPipeline(video: HTMLVideoElement, pipe: Pipeline | null): void {
     var leave = leaving;
     leaving = '';
+    // (stopped before it was handed the pipeline kept for its video: that one, and it is handed none)
+    if (!pipe && current && current.same && kept) {
+        pipe = current;
+        asks++;
+    }
     // None yet, or it failed: nothing else plays on the video
     if (!pipe || !current) {
         playAsked = false;
@@ -321,7 +422,7 @@ export function keepPipeline(video: HTMLVideoElement, pipe: Pipeline | null): vo
     if (pipe !== current || !usable(pipe)) {
         return;
     }
-    if (leave && !video.paused) {
+    if ((leave === 'now' || leave === 'soon') && !video.paused) {
         note(leave === 'now' ? 'pipeline left' : 'pipeline to go', held(pipe) + ' at ' + timeOf(video).toFixed(2) + ', playing on until it is replaced or let go');
         pipe.onUpdate = null;
         kept = false;
@@ -335,9 +436,14 @@ export function keepPipeline(video: HTMLVideoElement, pipe: Pipeline | null): vo
         releasePipeline(video);
         return;
     }
-    video.pause();
-    note('pipeline kept', held(pipe) + ' at ' + timeOf(video).toFixed(2));
-    pipe.onUpdate = null;
+    var on = leave === 'on';
+    if (!on) {
+        video.pause();
+    }
+    note(on ? 'pipeline plays on' : 'pipeline kept', held(pipe) + ' at ' + timeOf(video).toFixed(2));
+    gone(pipe, on);
+    pipe.onUpdate = pipe.quiet = null;
+    pipe.same = on || leave === 'same';
     pipe.length = 0;
     kept = true;
     emptying = true;
@@ -345,11 +451,20 @@ export function keepPipeline(video: HTMLVideoElement, pipe: Pipeline | null): vo
     ownSeek = false;
     unsought = false;
     var mine = ++emptyings;
-    emptied = Promise.all(pipe.buffers.map(function (sb) { return empty(pipe, sb); })).then(function () {
+    var from = on ? video.currentTime + SWITCH_MIN_S : 0;
+    pipe.waits = on;
+    if (on) {
+        // (what follows goes in past all it still holds, content 0 there, no frame of one beside the other's)
+        setOrigin(Math.ceil(from) + 1);
+    }
+    emptied = Promise.all(pipe.own.map(function (sb) { return empty(pipe, sb, from); })).then(function () {
         if (mine !== emptyings || current !== pipe) {
             return undefined;
         }
-        if (ownSeek && video.readyState >= 1) {
+        if (!on) {
+            setOrigin(0);
+        }
+        if (on || ownSeek && video.readyState >= 1) {
             unsought = true;
             return undefined;
         }
@@ -387,13 +502,13 @@ function toStart(video: HTMLVideoElement): Promise<void> {
         };
         video.addEventListener('seeking', done);
         timer = setTimeout(done, SEEK_SAID_MS) as unknown as number;
-        video.currentTime = video.currentTime === 0 ? OFF_START_S : 0;
+        seekVideo(video, timeOf(video) ? 0 : contentIn(OFF_START_S));
     });
 }
 
-/** Empties a buffer: aborts an append in progress (a remove cannot be aborted), removes everything (an ended source
- * reopens), resets its parser, append window and offset */
-function empty(pipe: Pipeline, sb: SourceBuffer): Promise<void> {
+/** Empties a buffer, from media second `from` on: aborts an append in progress (a remove cannot be aborted), removes all
+ * there (an ended source reopens), resets its parser, append window and offset */
+function empty(pipe: Pipeline, sb: SourceBuffer, from: number): Promise<void> {
     if (sb.updating && pipe.source.readyState === 'open') {
         try {
             sb.abort();
@@ -404,7 +519,8 @@ function empty(pipe: Pipeline, sb: SourceBuffer): Promise<void> {
     return settled(sb).then(function () {
         var b = sb.buffered;
         if (b.length) {
-            sb.remove(0, b.end(b.length - 1) + 1);
+            var end = b.end(b.length - 1);
+            sb.remove(Math.min(from, end), end + 1);
         }
         return settled(sb);
     }).then(function () {
@@ -498,6 +614,7 @@ export function releasePipeline(video: HTMLVideoElement, playing?: boolean): voi
         URL.revokeObjectURL(current.url);
         gone(current);
         current = null;
+        setOrigin(0);
     } else if (!video.getAttribute('src')) {
         return;
     }
@@ -505,30 +622,31 @@ export function releasePipeline(video: HTMLVideoElement, playing?: boolean): voi
 }
 
 /** A pipeline let go: a paced one's sound stand-in stops and lets go of the video */
-function gone(pipe: Pipeline): void {
+function gone(pipe: Pipeline, on?: boolean): void {
     var sound = pipe.buffers[1] as unknown;
     if (sound instanceof SoundStandIn) {
-        sound.close();
+        sound.close(on);
+        pipe.buffers.pop();
     }
 }
 
-/** A kept paced pipeline taken at another pace (another speed chosen: it is emptied, its buffers' times are converted
- * at the pace in force) has its length told anew in media seconds at that pace: the one it had is the last video's at
- * the old one, and a seek past it is cut to it (at 4x then 0.5x, the start's seek fell 8 times short of its time).
- * False: not told (the source not open), the pipeline not to be taken */
+/** A kept pipeline taken at another pace or origin (another speed chosen) has its buffers as they are seen there
+ * (dress), and its length told anew in media seconds: the one it had is the last video's at the old ones, and a seek
+ * past it is cut to it (at 4x then 0.5x, the start's seek fell 8 times short of its time). False: not told (the source
+ * not open), the pipeline not to be taken */
 function repaced(pipe: Pipeline): boolean {
-    var now = pace();
-    if (pipe.pace === now) {
-        return true;
-    }
     var source = pipe.source;
     try {
-        if (source.duration > 0 && isFinite(source.duration)) {
-            source.duration = source.duration * pipe.pace / now;
+        var length = toMedia((source.duration - pipe.origin) * pipe.pace);
+        dress(pipe);
+        // (only ever longer, the engine tells its own next: a shorter one has the buffers updating, their offsets and
+        // windows refused meanwhile)
+        if (length > source.duration && isFinite(length)) {
+            source.duration = length;
         }
     } catch (e) {
+        note('pipeline', 'not taken at another pace: ' + e);
         return false;
     }
-    pipe.pace = now;
     return true;
 }

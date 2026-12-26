@@ -57,7 +57,8 @@ export interface KeyHandler {
 
 var active: KeyHandler | null = null;
 // A held arrow repeats faster than the TV can draw; drop repeats that arrive
-// sooner than this after the last handled one so no backlog builds up.
+// sooner than this after the last handled one so no backlog builds up (a held
+// key's only: a press let go since is the viewer's, however soon after).
 var REPEAT_MS = 80;
 var lastCode = -1;
 var lastTime = 0;
@@ -70,6 +71,15 @@ var holdOk = false;
 var okDown = false;
 var okTimer = 0;
 var okHeld = false;
+/** Who has the OK that is down, from its key down to its release (main.ts okFirst): 'hold' (this file: its release or
+ * the hold acts), 'now' (it acted as it went down), '' none. webOS 1 sends repeats as plain key downs, so only the
+ * release tells a new press; one can be lost (a panel of the TV's over the app), so OK_LOST_MS after the last key down
+ * the press is over (okLost 0). Keys that waited while the page was busy have OK_QUEUE_MS more to be read first (webOS
+ * 1.2, 2026-12-24: a repeat sent at 0.5 s was read at 0.85, behind the menu drawn, and chose its Play) */
+var okBy = '';
+var okLost = 0;
+var OK_LOST_MS = 800;
+var OK_QUEUE_MS = 100;
 /** When a key last reached the app (keyCame; the app's start before any) */
 var keyAt = Date.now();
 /** Whether the key being handled is a press of its own, not a held key's repeat nor one of quick taps (ownPress):
@@ -77,7 +87,11 @@ var keyAt = Date.now();
  * without keyups (its first repeat ~0.4-0.5 s after the press, then ~0.12 s apart on the TV), so a time between them
  * alone cannot tell the first repeat from a press; quick taps pass by what they land on, as a held key does */
 var own = true;
-var OWN_STEP_MS = 250;
+export var OWN_STEP_MS = 250;
+/** Whether it was one of quick taps: let go since the key before (or another key), but within OWN_STEP_MS of it (not a
+ * press of its own then, nor a held key's repeat); the next tap may come up to OWN_STEP_MS on, where a held key's
+ * repeats come ~0.12 s apart (restMs) */
+var tap = false;
 /** What a press of its own lands on is asked for this long after it: right after the frame that moves the focus */
 export var ASK_MS = 40;
 /** The key let go since its last press (a keyup came, or the Android app told a key down as a press) */
@@ -98,6 +112,9 @@ export function setTyping(taken: ((code: number) => boolean) | null): void {
 /** The key held down now (pressed and not let go since; -1: none): a text field opened by OK knows its repeats. OK
  * acting on its release (holdOk) is held only while it is down: a hold not taken as one acts while still down */
 export function heldKey(): number {
+    if (okLost) {
+        return KEY.OK;
+    }
     return released || holdOk && lastCode === KEY.OK && !okDown ? -1 : lastCode;
 }
 
@@ -186,6 +203,40 @@ function releaseOk(): void {
     okDown = false;
 }
 
+/** No repeat of a held OK for OK_LOST_MS: its release was lost, once a repeat still queued has had its chance (okHeldBy) */
+function okLate(): void {
+    okLost = setTimeout(okOver, OK_QUEUE_MS) as unknown as number;
+}
+
+function okOver(): void {
+    okLost = 0;
+}
+
+/** An OK goes down: who has it already, as it is held ('': a press of its own, for okTakenBy) */
+export function okHeldBy(): string {
+    var by = okLost ? okBy : '';
+    clearTimeout(okLost);
+    okLost = setTimeout(okLate, OK_LOST_MS) as unknown as number;
+    if (!by) {
+        // (one whose release was lost is let go, so that this press is not dropped as its repeat: down)
+        releaseOk();
+    }
+    return by;
+}
+
+export function okTakenBy(by: string): void {
+    okBy = by;
+}
+
+/** The OK let go, or lost with the screen (who had it) */
+export function okReleased(): string {
+    var by = okBy;
+    okBy = '';
+    clearTimeout(okLost);
+    okLost = 0;
+    return by;
+}
+
 /** A key reached the app: the remote's, the pointer's click or a casting phone's arrow (main.ts pressKey, which gets
  * them all) */
 export function keyCame(): void {
@@ -196,6 +247,33 @@ export function keyCame(): void {
  * focus onto is asked for at once (a held key asks for nothing until the focus rests) */
 export function ownPress(): boolean {
     return own;
+}
+
+/** Whether the key being handled is a held key's repeat (neither a press of its own nor one of quick taps) */
+export function heldRepeat(): boolean {
+    return !own && !tap;
+}
+
+/** What is left of quick taps' rest after the last of them (ms; 0: the last key was not one of quick taps, or they rest
+ * already): what they stopped on, reached later (a part come), starts once they rest, as it would have */
+export function restLeft(): number {
+    return tap ? Math.max(0, lastTime + OWN_STEP_MS - Date.now()) : 0;
+}
+
+/** How long what the key being handled moved onto waits for the keys to rest before it starts (ms): 0 for a press of
+ * its own (at once), past the gap a next one may come in for one of quick taps (OWN_STEP_MS), held for a held key's
+ * repeat (the screen's own rest) */
+export function restMs(held: number): number {
+    return own ? 0 : tap ? OWN_STEP_MS : held;
+}
+
+/** A key from elsewhere than the remote (a phone's arrows, the pointer's wheel), let go at once: a press of its own or
+ * one of quick taps by its time from the key before, as the remote's, not what the remote's last left */
+export function sendKey(code: number): boolean {
+    released = true;
+    var used = press(code);
+    released = true;
+    return used;
 }
 
 /** When a key last reached the app (ms, as Date.now): screens wait for keys to rest (main.ts), History's reports say
@@ -215,6 +293,8 @@ function down(code: number): boolean {
         okTimer = setTimeout(function () {
             okHeld = true;
             if (!press(KEY.HOLD)) {
+                // (the same press as OK: of its own, not a tap after the hold's key)
+                lastTime = 0;
                 press(KEY.OK);
             }
         }, HOLD_MS) as unknown as number;
@@ -241,10 +321,14 @@ function up(code: number): boolean {
 /** True when the key was used (a dropped repeat counts as used) */
 function press(code: number): boolean {
     var now = Date.now();
-    if (code === lastCode && now - lastTime < REPEAT_MS) {
+    // (a press let go since kept: on the TV 2026-12-19 a tap held up 0.18 s behind the page's work came 56 ms before the
+    // next one, which was dropped, a step lost)
+    if (!released && code === lastCode && now - lastTime < REPEAT_MS) {
         return true;
     }
-    own = (released || code !== lastCode) && now - lastTime >= OWN_STEP_MS;
+    var fresh = released || code !== lastCode;
+    own = fresh && now - lastTime >= OWN_STEP_MS;
+    tap = fresh && !own;
     released = false;
     lastCode = code;
     lastTime = now;

@@ -72,8 +72,9 @@
       }
   })();
 </script>
-<!-- The app's script. On a webOS TV with a Chrome engine (webOS TV 3 and later) it comes as two: app-start.js, with
-     what a start of the app runs, and app-rest.js, which the app reads once its first screen is shown
+<!-- The app's script. On a webOS TV with a Chrome engine (webOS TV 3 and later) it comes as three: app-start.js, with
+     what a start of the app runs, then app-more.js (what a start on another start page runs besides) and
+     app-rest.js, which app-start.js reads itself, once the first screen is shown or where a start needs them first
      (tools/split.mjs, src/youtube/core/rest.ts): the 2017 TV reads a script at 88 ms per 1,000 functions before its
      first line runs, and a start runs a tenth of them. Everywhere else it comes whole, as app.js (the same program:
      the Android app, webOS TV 1.x-2.x's old engine, a browser) -->

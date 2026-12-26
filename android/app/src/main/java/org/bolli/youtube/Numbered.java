@@ -58,6 +58,8 @@ final class Numbered {
     /** The stream's number of that segment (-1: the head is not heard yet), and the head's */
     private int first = -1;
     private int head = -1;
+    /** The oldest segment the server serves (SABR's window; -1: not told) */
+    private int served = -1;
     /** The video segments that came: the player's number of each and its start on the player's scale (us) */
     private final TreeMap<Integer, Long> starts = new TreeMap<>();
     /** What a segment's own times are ahead of the player's (us), once a first sample has come */
@@ -99,11 +101,18 @@ final class Numbered {
 
     /** The head as an answer names it (-1: it names none). The first sets where the start plays */
     synchronized void heard(int latest) {
+        heard(latest, -1);
+    }
+
+    /** The same, with the oldest segment the server serves (SABR's window, -1: not told): a start plays START_BEHIND
+     * behind the head, or further on where the server serves nothing before (a stream with no rewind: two behind) */
+    synchronized void heard(int latest, int served) {
         if (latest < 0) {
             return;
         }
+        this.served = Math.max(this.served, served);
         if (first < 0) {
-            first = over ? firstPlayed(latest) : Math.max(0, latest - START_BEHIND);
+            first = over ? firstPlayed(latest) : Math.max(0, Math.min(latest, Math.max(latest - START_BEHIND, served)));
             head = latest;
         } else if (latest > head && !over) {
             head = latest;
@@ -245,8 +254,12 @@ final class Numbered {
     synchronized void report(StringBuilder s) {
         long edge = edgeUs();
         long from = Math.max(0, edge - dvrUs);
-        // (of a stream that has ended: not before its first segment)
-        long oldest = over && first >= 0 ? Math.max(from, edge - (head - firstPlayed(head) + 1) * lengthUs) : from;
+        // (not before the stream's first segment, nor before what the server serves: SABR's window, so the bar takes no
+        // jump to where nothing comes)
+        long oldest = first >= 0 ? Math.max(from, edge - (head - firstPlayed(head) + 1) * lengthUs) : from;
+        if (served >= 0 && first >= 0) {
+            oldest = Math.max(oldest, edge - (head - served + 1) * lengthUs);
+        }
         s.append(",live:[").append(oldest / 1000000.0).append(',').append(edge / 1000000.0).append(',').append(atHead() ? 1 : 0).append(',')
                 .append(over ? 1 : 0).append(']');
         long now = SystemClock.elapsedRealtime();

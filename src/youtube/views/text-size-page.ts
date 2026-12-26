@@ -30,6 +30,7 @@ import { tr } from '../core/i18n.js';
 import { KEY } from '../core/keys.js';
 import { holding, takesPointer } from '../core/pointer.js';
 import { CAPTION_SIZES, prefs, setPrefs } from '../api/prefs.js';
+import { dressCaption } from '../ui/caption-look.js';
 import { holdRest } from '../ui/colours.js';
 import { BELOW, TabLines } from '../ui/tab-lines.js';
 import { Clock, shownStyle } from '../ui/clock.js';
@@ -487,6 +488,7 @@ export class TextSizePage {
         } else {
             var line = add(box, 'line');
             this.subtitle = line.appendChild(h('span', 'subtitle-text', 'The quick brown fox jumps over the lazy dog.')) as HTMLElement;
+            dressCaption(this.subtitle, '');
         }
         return box;
     }

@@ -18,16 +18,21 @@ for (const [entry, file] of Object.entries(bundles)) {
     execFileSync('node_modules/.bin/rollup', ['build/tsc/src/youtube/' + entry + '.js', '--format', 'iife', '--file', out, '--silent'], { stdio: 'inherit' });
     fs.writeFileSync(out, compact(fs.readFileSync(out, 'utf8').split('__BOLLI_VERSION__').join(version)));
 }
-// The app's script again as two beside app.js (tools/split.mjs; index.html takes them on a webOS TV with a
-// Chrome engine): the first with what src/youtube/start-list.txt says a start of the app runs, and the rest, which the app reads
-// once its first screen is shown. The same program, each compact as app.js is
-const cut = {"list":"src/youtube/start-list.txt","start":"app-start.js","rest":"app-rest.js","whole":0.3333333333333333};
+// The app's script again as three beside app.js (tools/split.mjs; index.html takes them on a webOS TV with a
+// Chrome engine): the first with what src/youtube/start-list.txt says a start of the app runs,
+// the third part with what src/youtube/more-list.txt says a start on another start page runs besides,
+// and the rest, which the app reads once its first screen is shown. The same program, each compact as app.js is
+const cut = {"list":"src/youtube/start-list.txt","start":"app-start.js","rest":"app-rest.js","whole":0.3333333333333333,"moreList":"src/youtube/more-list.txt","more":"app-more.js"};
 const versioned = (text) => text.split('__BOLLI_VERSION__').join(version);
 const entry = path.resolve('build/tsc/src/youtube/main.js');
 execFileSync('node_modules/.bin/rollup', [entry, '--format', 'iife', '--file', 'build/whole.js', '--silent'], { stdio: 'inherit' });
 const whole = versioned(fs.readFileSync('build/whole.js', 'utf8'));
-const made = split(whole, await modulesOf(entry, whole, path.resolve('build/tsc/src'), versioned), startList(cut.list), cut.rest, cut.piece, cut.whole);
+const third = cut.more ? { list: startList(cut.moreList), file: cut.more } : undefined;
+const made = split(whole, await modulesOf(entry, whole, path.resolve('build/tsc/src'), versioned), startList(cut.list), cut.rest, cut.piece, cut.whole, undefined, third);
 fs.writeFileSync(folder + '/' + cut.start, compact(made.start));
+if (third) {
+    fs.writeFileSync(folder + '/' + cut.more, numbered(compact(made.more)));
+}
 fs.writeFileSync(folder + '/' + cut.rest, numbered(compact(made.rest)));
 // The Android app's own scripts (README.md: copied into its assets with the app): built outside the app's folder,
 // which webOS's package takes whole. Each runs beside app.js, which has the app's modules, or is the only script of a

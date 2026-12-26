@@ -16,7 +16,7 @@
 // What it borrows from the app's modules is bundled into it a second time, so only what holds no state of its own:
 // tests/youtube-android-native.test.mjs lists the modules it may take from.
 
-import { LAYOUT_HEIGHT, LAYOUT_WIDTH, toggleClass } from '../core/dom.js';
+import { layoutBox, LAYOUT_HEIGHT, LAYOUT_WIDTH, toggleClass } from '../core/dom.js';
 import { Format, kindOf, Live, Sabr, Streams } from '../api/streams.js';
 import { jumpTarget, Licence, LivePlays, NativeHook, sameFormat } from '../player/engine.js';
 import { NATIVE_FAILED, NATIVE_OFF, note } from '../player/play-log.js';
@@ -46,8 +46,8 @@ export interface VideoShell {
     pick(kind: string, i: number, ahead: number, url: string, key: string): void;
     /** New addresses for the playing formats (video v, audio a): on from where it stopped for the old ones */
     renew(v: number, video: string, a: number, audio: string, key: string): void;
-    /** New streams for the live stream playing by the account's (sabr: their address, config and client, as load
-     * takes them): on from where it stopped for the old ones */
+    /** New streams for the video or live stream playing by the account's (sabr: their address, config and client, as
+     * load takes them): on from where it stopped for the old ones, all that is loaded kept */
     renewed(sabr: string, key: string): void;
     /** The picture's box (the page's 1280 by 720 units; it may reach past the screen), and whether it shows (else
      * dark) */
@@ -64,6 +64,8 @@ export interface VideoShell {
     stop(): void;
     /** The video and the decoders let go: the web view's own player is to play */
     free(): void;
+    /** Opens the connection to url's media server */
+    near(url: string, key: string): void;
 }
 
 /** A format as the shell takes it: by its address, or, by SABR, as that names it (itag, lmt, xtags; an audio one's
@@ -119,7 +121,8 @@ export interface Report {
      * refused, or the device's keys), or 'player' (the shell's player itself), and what the player said */
     err?: string;
     text?: string;
-    /** A request was refused for its address while it plays on what is loaded: new addresses are wanted (once) */
+    /** A request was refused for its address while it plays on what is loaded: new addresses are wanted (once for the
+     * addresses it has; a video by SABR each time, its session asking again by itself after its hold) */
     stale?: number;
     /** By SABR: the token its server's request for new streams came with (the page's request for them names it),
      * the address the server moved the video to, and a line for the play log */
@@ -155,8 +158,9 @@ var SWITCH_S = 3;
  * them together): a start plays START_BEHIND segments behind the head; within LIVE_NEAR_S of it the viewer follows
  * it live, and one following it who fell CATCH_UP_S further behind than a start (a stall) is moved back there */
 var START_BEHIND = 3;
-/** The account's streams are loaded at most this far ahead (s): YouTube's server answers a request for more than it
- * means to send ahead with nothing (player/sabr-engine.ts, whose value this is; NativeVideo's Sabr.READAHEAD_US) */
+/** What Auto quality judges what is loaded of the account's streams against (s): the least the shell loads them ahead
+ * (Sabr.READAHEAD_MIN_US), as the page's own engine has it (player/sabr-engine.ts READAHEAD_MIN_S and its readahead:
+ * not what it loads now, 15 to 20 s by YouTube's server's word, or more by Settings › Speed › Video buffer) */
 var READAHEAD_S = 10;
 var LIVE_NEAR_S = 25;
 var CATCH_UP_S = 15;
@@ -266,7 +270,7 @@ function cut(box: number[] | null, player: HTMLElement): void {
             if (el === player || player.contains(el)) {
                 under = true;
             } else if (under && el !== sheet && el !== canvas && el !== document.body && el !== root && el.id !== 'app') {
-                var r = el.getBoundingClientRect();
+                var r = layoutBox(el);
                 var look = getComputedStyle(el);
                 var draws = el.tagName === 'IMG' || el.tagName === 'CANVAS' || look.backgroundImage !== 'none' ||
                     !/^(transparent|rgba\(\d+, \d+, \d+, 0\))$/.test(look.backgroundColor);
@@ -368,7 +372,7 @@ export class NativeEngine implements LivePlays {
     /** When the head last moved on (ms, the device's clock as the shell read it) */
     private edgeAt = 0;
     /** It plays the account's streams (SABR): said in the quality tag and Stats for nerds (own-player.ts bySabr); the
-     * shell loads those only as far ahead as YouTube's server sends (READAHEAD_S), which Auto quality judges by */
+     * shell loads those only as far ahead as YouTube's server sends, Auto quality judging by READAHEAD_S */
     bySabr: boolean;
     readahead: number | undefined;
 
@@ -424,8 +428,12 @@ export class NativeEngine implements LivePlays {
     private placed = '';
     private shadowed: string[] = [];
 
+    /** The shell's last report told a refusal of the address by SABR's server (stale): asksAgain */
+    private turnedAway = false;
+
+    /** ahead: Settings › Speed › Video buffer (s; NativeHook.engine) */
     constructor(private el: HTMLVideoElement, private shell: VideoShell, private s: Streams, private onFail: (why: string) => void,
-        private ask?: Licence) {
+        private ask?: Licence, private ahead?: number) {
         var self = this;
         this.ranges = {
             length: 0,
@@ -468,7 +476,7 @@ export class NativeEngine implements LivePlays {
         leaving = 0;
         this.shadow();
         var as = drm ? sentProtected : sabr ? sentBySabr : sent;
-        this.shell.load(JSON.stringify({ key: key, g: ++loads, at: startAt, length: this.length, rate: this.rate, volume: this.muted ? 0 : this.sound,
+        this.shell.load(JSON.stringify({ key: key, g: ++loads, at: startAt, length: this.length, rate: this.rate, volume: this.muted ? 0 : this.sound, ahead: this.ahead,
             video: this.videos.map(as), audio: this.audios.map(as), v: this.v, a: this.a,
             sabr: sabr ? { url: sabr.url, config: sabr.config, client: sabr.client } : undefined,
             drm: drm ? { cpn: drm.cpn, cver: drm.cver, ago: Math.max(0, Date.now() - drm.at) } : undefined,
@@ -587,9 +595,10 @@ export class NativeEngine implements LivePlays {
         // (a live stream's formats are known by their itag alone, as the page's own live engine knows them)
         var live = this.live;
         var alike = function (a: Format, b: Format): boolean { return live ? a.itag === b.itag : sameFormat(a, b); };
-        // (the account's streams: a live stream's alone, by new ones of the same kind, as the page's own engine)
+        // (the account's streams by new ones of the same kind, a video's as a live stream's, as the page's own engines:
+        // the shell's session asks the new address from then on, all that is loaded kept)
         var had = this.s.sabr;
-        if (active !== this || !!had !== !!sabr || had && !live || !alike(this.videos[this.v], video) || !alike(this.audios[this.a], audio)) {
+        if (active !== this || !!had !== !!sabr || !alike(this.videos[this.v], video) || !alike(this.audios[this.a], audio)) {
             return false;
         }
         this.videos[this.v] = video;
@@ -602,6 +611,15 @@ export class NativeEngine implements LivePlays {
             this.shell.renew(this.v, video.url, this.a, audio.url, key);
         }
         return true;
+    }
+
+    /** Engine.asksAgain: a video by SABR whose address was refused (HTTP 403) is asked again by the shell's session
+     * itself after its hold (Sabr.EXPIRED_WAIT_MS), the picture playing on meanwhile, as the page's own engine asks it
+     * (sabr-engine.ts asksAgain); not where the server asked for new streams (its token: the same address answers
+     * alike), nor a live stream's (renewed in place, as the page's live engine) */
+    asksAgain(): boolean {
+        var sabr = this.s.sabr;
+        return this.turnedAway && !this.live && !!sabr && !sabr.reloadToken;
     }
 
     switches(f: Format): boolean {
@@ -692,6 +710,7 @@ export class NativeEngine implements LivePlays {
         if (sabr && r.token) {
             sabr.reloadToken = r.token;
         }
+        this.turnedAway = !!r.stale;
         if (r.stale) {
             this.onFail('expired');
         }
@@ -1022,8 +1041,11 @@ export function install(): void {
         return !!key && now >= brokenUntil;
     };
     w.BolliNative = {
-        engine: function (video, s, failed, licence) {
-            return new NativeEngine(video, shell, s, failed, licence);
+        engine: function (video, s, failed, licence, ahead) {
+            return new NativeEngine(video, shell, s, failed, licence, ahead);
+        },
+        near: function (url) {
+            shell.near(url, key);
         },
         free: function () {
             if (holding) {

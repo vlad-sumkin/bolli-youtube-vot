@@ -67,8 +67,8 @@ public class MainActivity extends Activity {
      * in a flavour's manifest; a flavour without them has the one entry of this activity) */
     private static final String LOGO = "org.bolli.logo.";
     private WebView web;
-    /** What a card or a row's name on the home screen opened the app with, "watch <id> <seconds>" or "page <key>",
-     * until the page takes it (HomeCards linkOf) */
+    /** What a card or a row's name on the home screen opened the app with, "watch <id> <seconds>" or "page <key>", or
+     * another app, "link <address>", until the page takes it (HomeCards linkOf) */
     private volatile String homeLink;
     /** Between onResume and onPause: a question of Android's may be put to the viewer (HomeCards rows), and the
      * page asks for the home screen's rows itself as the app is left (HomeRefresh does not run) */
@@ -205,7 +205,8 @@ public class MainActivity extends Activity {
         web.loadUrl("file:///android_asset/index.html#" + copyKey);
     }
 
-    /** Brought to the front again (one instance): by a card on the home screen, the page plays its video (HomeCards) */
+    /** Brought to the front again (one instance): by a card on the home screen or another app, the page plays its video
+     * (HomeCards) */
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -1115,7 +1116,7 @@ public class MainActivity extends Activity {
         }
 
         /** What a card or a row's name on the home screen opened the app with, "watch <id> <seconds>" or "page <key>",
-         * once ('' none) */
+         * or another app, "link <address>", once ('' none) */
         @JavascriptInterface
         public String homeLink() {
             String link = homeLink;

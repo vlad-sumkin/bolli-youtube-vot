@@ -80,7 +80,8 @@ final class Segments extends BaseDataSource {
             if (!index.probed() && sabr != null) {
                 SabrLive.Asked probe = sabrAsked = new SabrLive.Asked(spec);
                 try {
-                    index.heard(sabr.head(probe));
+                    int head = sabr.head(probe);
+                    index.heard(head, sabr.from());
                 } finally {
                     sabrAsked = null;
                 }
@@ -170,6 +171,8 @@ final class Segments extends BaseDataSource {
         } finally {
             sabrAsked = null;
         }
+        // (the window as the answer told it: the bar kept to it)
+        index.heard(sq, sabr.from());
         if (whole.length == 0) {
             throw new IOException("live: an answer without data");
         }

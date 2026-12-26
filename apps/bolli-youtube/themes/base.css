@@ -93,7 +93,7 @@ html, body { margin: 0; width: 1280px; height: 720px; overflow: hidden; backgrou
                font-size: 14px; line-height: 22px; font-weight: 600; color: rgba(255, 255, 255, .8); vertical-align: 1px; }
 .osd-quality:empty { display: none; }
 .osd-message { font-size: 19px; color: #ff6961; margin-top: 8px; }
-.vod-subtitles { position: absolute; left: 120px; right: 120px; bottom: 60px; text-align: center; -webkit-transition: -webkit-transform .2s ease; }
+.vod-subtitles { position: absolute; left: 120px; right: 120px; bottom: 60px; text-align: center; pointer-events: none; -webkit-transition: -webkit-transform .2s ease; }
 .vod-subtitles--up { -webkit-transform: translate3d(0, -150px, 0); }
 .subtitle-text { font-size: 34px; line-height: 46px; font-weight: 600; padding: 2px 12px; background: rgba(0, 0, 0, .72); border-radius: 6px;
                  -webkit-box-decoration-break: clone; }

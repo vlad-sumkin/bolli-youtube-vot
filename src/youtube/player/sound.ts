@@ -18,10 +18,12 @@
 // output; playing again starts them from where the video stands.
 
 import { fragmentTimes, framesBetween, soundBoxes, soundScale } from './containers.js';
-import { pace, timeOf } from './pace.js';
+import { pace, timeOf, toContent, toMedia } from './pace.js';
 import { note } from './play-log.js';
 import { stretchKit, stretchScript, stretchWorker } from './stretch.js';
 import { ContextTime, fine, MediaClock, READ_MS, READ_SPREAD_MS } from './clock.js';
+import { quiet } from '../core/problems.js';
+import { load, save } from '../core/store.js';
 
 /** Sound is decoded and stretched this far ahead of the picture (s of the clock) */
 var AHEAD_S = 6;
@@ -65,6 +67,19 @@ var FIRST_S = 1;
 var BEFORE_S = 0.1;
 /** A node that joins none fades in, one stopped fades out, over this (s): a cut in the wave is a click */
 var FADE_S = 0.005;
+
+/** How far ahead of the picture this TV's element runs as a seek lands, by the speed (s; clock.ts landed), measured at the
+ * first landing at each: the sound then starts as the picture lands, where it waited ~1 s for the clock's fit. Of a
+ * later one a quarter is taken; one AHEAD_FAR off tells that one of the two was no usual landing: measured anew at the
+ * next. AHEAD_MOST: no landing's at all */
+var AHEAD_KEY = 'youtube.soundAhead';
+var AHEAD_MOST = 1;
+var AHEAD_FAR = 0.1;
+var aheads: { [speed: string]: number | undefined } | null = null;
+
+function aheadsKept(): { [speed: string]: number | undefined } {
+    return aheads = aheads || load<{ [speed: string]: number | undefined }>(AHEAD_KEY) || {};
+}
 
 /** Sets the sound's output against the picture (ms; + later) live, the sound playing started anew by it (DevTools:
  * __bolli.soundOffset) */
@@ -120,14 +135,17 @@ export var soundStats = { decodes: 0, decodeMs: 0, stretched: 0, stretchMs: 0, n
  * and goes on only when a source starts at or before the time it stopped at (one started later waits for a time that
  * never comes): seen in a context of its own (a source played and ended, the output let go and taken again) and in the
  * app's after a jump back (the sound's next pieces planned ahead of a stopped time: it stood up to 6 s, and the sound
- * with it). A time update that finds it standing (clock.ts ContextTime: unchanged for 0.2 s as read) while the video
- * plays starts a blip (a frame of silence) at once, once for the time it stands at (a time that never goes on is not
- * woken again and again); the sound is neither started nor judged by a time that stands, it waits for it to go on */
+ * with it). A reading that finds it standing (clock.ts ContextTime: unchanged for 0.2 s as read, or not seen moving
+ * yet) while the video plays or a seek is on its way starts a blip (a frame of silence) at once, once for the time it
+ * stands at (a time that never goes on is not woken again and again); the sound is neither started nor judged by a time
+ * that stands, it waits for it to go on */
 var context: AudioContext | null = null;
 var contextTried = false;
 var blip: AudioBuffer | null = null;
-/** The context's time last woken at (NaN: none) */
+/** The context's time last woken at (NaN: none); it is woken anew this long after while a seek is on its way (s: one
+ * that takes 2 s and more would land just as it has stopped again) */
 var woken = NaN;
+var AWAKE_S = 0.8;
 /** Its time against the page's fine clock (clock.ts) */
 var contextTime = new ContextTime();
 
@@ -211,8 +229,8 @@ export class SoundStandIn {
     timestampOffset = 0;
     appendWindowStart = 0;
     appendWindowEnd = Infinity;
-    private ears: { [type: string]: EventListener[] } = {};
-    private timer = 0;
+    /** The append or removal in progress, by its number (done) */
+    private turn = 0;
     /** Bytes of a box not whole yet */
     private pending: Uint8Array | null = null;
     private init: Uint8Array | null = null;
@@ -243,6 +261,10 @@ export class SoundStandIn {
     private media0 = -1;
     /** The video's clock fitted (MediaClock), the sound's error against it, since when it is big (-1: not) */
     private clock = new MediaClock();
+    /** A seek is on its way (its landing is told to the clock; the context's time read meanwhile, woken where it stands),
+     * and the media time the last one landed at (s; 0: none since the clock's reset) */
+    private sought = false;
+    private landedAt = 0;
     private err = 0;
     private bigSince = -1;
     /** The clock's next reading (READ_MS; 0: none waits), and its function */
@@ -256,11 +278,14 @@ export class SoundStandIn {
     private fading: AudioBufferSourceNode | null = null;
     private gain: GainNode | null = null;
     private closed = false;
+    /** Closing once what it started has played (close) */
+    private leaves = false;
     private heard: (m: any) => void;
     private here: { onmessage: ((e: MessageEvent) => void) | null; postMessage: (m: unknown) => void } | null = null;
     private onEvent: (e: Event) => void;
 
-    constructor(private video: HTMLVideoElement) {
+    /** ended: told as an append or a removal has ended (updateend) */
+    constructor(private video: HTMLVideoElement, private ended: () => void) {
         var self = this;
         this.ranges = {
             length: 0,
@@ -282,12 +307,12 @@ export class SoundStandIn {
         this.readNext = function () {
             clearTimeout(self.reader);
             self.reader = 0;
-            if (context && !self.closed && self.plays()) {
+            if (context && !self.closed && (self.sought || self.plays())) {
                 self.read(context);
-                self.reader = setTimeout(self.readNext, READ_MS + Math.random() * READ_SPREAD_MS);
+                self.reading();
                 // (a start's sound as soon as the clock has its first fit, not at the time update after it)
                 var fit = self.fit();
-                if (self.media0 < 0 && fit === fit && !contextTime.stood()) {
+                if (self.media0 < 0 && fit === fit) {
                     self.anchor();
                 }
             }
@@ -311,10 +336,11 @@ export class SoundStandIn {
         }
     }
 
-    /** The video's time by its fitted clock now (content s; NaN: no fit, or it does not play) */
+    /** The video's time by its fitted clock now (content s; NaN: no fit, or it does not play). Just after a landing the
+     * picture stands where it landed until its line gets there (~0.3 s: aheads) */
     clockTime(): number {
-        var fit = this.clock.offset();
-        return fit === fit && this.plays() ? (fine() + fit) * pace() : NaN;
+        var t = fine() + this.clock.offset();
+        return t === t && this.plays() ? toContent(this.landedAt - t < AHEAD_MOST ? Math.max(this.landedAt, t) : t) : NaN;
     }
 
     // The SourceBuffer's surface
@@ -360,28 +386,24 @@ export class SoundStandIn {
     abort(): void {
         this.pending = null;
         if (this.updating) {
-            clearTimeout(this.timer);
+            this.turn++;
             this.updating = false;
-            this.fire('abort');
-            this.fire('updateend');
-        }
-    }
-
-    addEventListener(type: string, f: EventListener): void {
-        (this.ears[type] || (this.ears[type] = [])).push(f);
-    }
-
-    removeEventListener(type: string, f: EventListener): void {
-        var list = this.ears[type] || [];
-        var at = list.indexOf(f);
-        if (at >= 0) {
-            list.splice(at, 1);
+            this.ended();
         }
     }
 
     /** Let go with its pipeline: nodes stopped, nothing more decoded, the video no longer listened to */
-    close(): void {
+    close(on?: boolean): void {
         var self = this;
+        this.turn++;
+        clearTimeout(this.reader);
+        this.parts = [];
+        // (on: the sound started already plays on until the picture is sought away, stands or stops: event)
+        if (on && !this.closed) {
+            this.leaves = true;
+            this.run = ++runs;
+            return;
+        }
         if (!this.closed && --standIns === 0 && worker) {
             idleTimer = setTimeout(function () {
                 if (!standIns && worker) {
@@ -392,11 +414,8 @@ export class SoundStandIn {
             }, IDLE_MS) as unknown as number;
         }
         this.closed = true;
-        clearTimeout(this.timer);
-        clearTimeout(this.reader);
         this.silence();
         this.pieces = [];
-        this.parts = [];
         EVENTS.forEach(function (type) { self.video.removeEventListener(type, self.onEvent); });
         if (this.gain) {
             this.gain.disconnect();
@@ -410,22 +429,18 @@ export class SoundStandIn {
         }
     }
 
-    /** The append or removal ends a moment later, as a SourceBuffer's does */
+    /** The append or removal ends once the code running now is through. By a promise, not a timer: in webOS 5's emulator
+     * (Chrome 68, 2026-12-24) timers set as a piece of video went in never fired at times, and a new speed's picture
+     * waited for good for a sound that never ended its append */
     private done(): void {
         var self = this;
-        clearTimeout(this.timer);
-        this.timer = setTimeout(function () {
-            self.updating = false;
-            self.fire('updateend');
-        }, 0) as unknown as number;
-    }
-
-    private fire(type: string): void {
-        var list = (this.ears[type] || []).slice();
-        var e = { type: type, target: this } as unknown as Event;
-        for (var i = 0; i < list.length; i++) {
-            list[i](e);
-        }
+        var mine = ++this.turn;
+        Promise.resolve().then(function () {
+            if (mine === self.turn) {
+                self.updating = false;
+                self.ended();
+            }
+        }).then(undefined, quiet('player', 'the end of a sound append', 'err'));
     }
 
     /** A part in by its time: what it covers of those before is theirs no more (as a buffer's later media replaces
@@ -483,19 +498,18 @@ export class SoundStandIn {
 
     // Decoding and stretching ahead
 
-    /** The content time the video stands at */
-    private now(): number {
-        return this.video.currentTime * pace();
-    }
-
     /** Decodes the next part the sound needs, if it is in and within AHEAD_S of the picture (one at a time) */
     private feed(): void {
         var ctx = context;
-        if (this.closed || this.decoding || !ctx) {
+        if (this.closed || this.leaves || this.decoding || !ctx) {
             return;
         }
-        var now = this.now();
+        var now = timeOf(this.video);
         var s = pace();
+        // (the element at the pace before yet, before these times: pace.ts origin. The seek there feeds it)
+        if (now < -LEAD_S) {
+            return;
+        }
         // Not where the run is (a jump, a new start): a new run from where the video stands. Behind the run's sound still
         // held is not where it is: what has played is let go (look), so a jump back within the run would wait silent
         // for its pieces held (on the TV, 2026-11-27, ~5 s after a jump back of 10 at 1.5x)
@@ -647,17 +661,48 @@ export class SoundStandIn {
         if (this.closed) {
             return;
         }
-        if (type === 'timeupdate') {
-            this.look();
-        } else if (type === 'volumechange') {
+        if (type === 'volumechange') {
             this.loudness();
+        } else if (this.leaves) {
+            if (type !== 'timeupdate') {
+                this.close();
+            }
+        } else if (type === 'timeupdate') {
+            this.look();
         } else if (type === 'playing' || type === 'seeked') {
+            if (this.sought && this.plays()) {
+                this.landedAt = this.video.currentTime;
+                this.clock.landed(this.landedAt, fine(), aheadsKept()[pace().toFixed(2)]);
+                this.sought = false;
+            }
+            // (landed while paused: the play that follows is no landing)
+            this.sought = this.sought && !this.video.paused;
             this.feed();
             this.anchor();
         } else {
             // pause, seeking, waiting, emptied, ended: the clock stops or jumps, its fit starts afresh
             this.silence();
             this.clock.reset();
+            this.landedAt = 0;
+            // (kept through a wait and a pause as it still seeks; one after it landed, or an end: a play then is no landing)
+            this.sought = type === 'seeking' || this.sought && (type === 'waiting' || type === 'pause' && this.video.seeking);
+            if (this.sought) {
+                this.reading();
+            }
+        }
+    }
+
+    /** How far ahead the element ran at the last landing, once the fit tells: kept for the next ones (aheads) */
+    private learn(): void {
+        var by = this.clock.aheadBy();
+        if (Math.abs(by) < AHEAD_MOST) {
+            var kept = aheadsKept();
+            var speed = pace().toFixed(2);
+            var was = kept[speed];
+            kept[speed] = was === undefined ? by : Math.abs(by - was) > AHEAD_FAR ? undefined : was + (by - was) / 4;
+            if (kept[speed] !== was) {
+                save(AHEAD_KEY, kept);
+            }
         }
     }
 
@@ -674,9 +719,8 @@ export class SoundStandIn {
         }
     }
 
-    /** The sound from where the video stands, if it plays: by the clock's fit where it has one (MediaClock, clock.ts),
-     * else by the element's time (a reading up to ~0.3 s off: the fit takes over once it has its points, settle). The
-     * nodes playing fade out as the new ones fade in */
+    /** The sound from where the video stands, if it plays: by the clock's fit (MediaClock, clock.ts), silent until it has
+     * one. The nodes playing fade out as the new ones fade in */
     private anchor(): void {
         var ctx = context;
         this.stopNodes();
@@ -697,8 +741,6 @@ export class SoundStandIn {
         var fit = this.fit();
         this.reading();
         if (fit !== fit) {
-            // (silent until the clock has its first fit, ~1.5 s after a start: the element's time runs up to ~0.5 s
-            // ahead of the picture in a start's first ~0.7 s on the TV, clock.ts WARM_S; started at a time update then)
             this.unplug();
             return;
         }
@@ -734,7 +776,7 @@ export class SoundStandIn {
         }
         var now = ctx.currentTime;
         var joins = Math.abs(p.from - this.lastTo) < 0.01 && this.lastEnd > now;
-        var when = joins ? this.lastEnd : this.at0 + (p.from / pace() - this.media0) + OUTPUT_OFFSET_S;
+        var when = joins ? this.lastEnd : this.at0 + (toMedia(p.from) - this.media0) + OUTPUT_OFFSET_S;
         if (when > now + PLAN_S) {
             return false;
         }
@@ -836,16 +878,23 @@ export class SoundStandIn {
         }
     }
 
-    /** The video's clock read: the context's time (returned), the fine clock's, the element's media time */
+    /** The video's clock read: the context's time (returned; woken where it stands, and kept awake while a seek is on its
+     * way: WAKE), the fine clock's, and, while the video plays, the element's media time */
     private read(ctx: AudioContext): number {
         var now = ctx.currentTime;
         var at = fine();
         contextTime.see(now, at);
-        this.clock.see(this.video.currentTime, at);
+        if (contextTime.stood() ? now !== woken : this.sought && !(now - woken < AWAKE_S)) {
+            woken = now;
+            wake(ctx);
+        }
+        if (this.plays()) {
+            this.clock.see(this.video.currentTime, at);
+        }
         return now;
     }
 
-    /** The clock read on at random moments (READ_MS) while the video plays, if it is not */
+    /** The clock read on at random moments (READ_MS) while the video plays or a seek is on its way, if it is not */
     private reading(): void {
         if (!this.reader) {
             this.reader = setTimeout(this.readNext, READ_MS + Math.random() * READ_SPREAD_MS);
@@ -859,7 +908,7 @@ export class SoundStandIn {
             placed: this.media0 >= 0 ? this.media0 - this.at0 : NaN, err: this.err, offset: OUTPUT_OFFSET_S };
     }
 
-    /** The media time less the context's time (s) by the clock's fit; NaN: no fit yet */
+    /** The media time less the context's time (s) by the clock's fit; NaN: no fit yet, or the context's time stands (WAKE) */
     private fit(): number {
         return this.clock.offset() - contextTime.lead();
     }
@@ -876,19 +925,14 @@ export class SoundStandIn {
             var now = ctx.currentTime;
             this.reading();
             var fit = this.fit();
-            // (the context's time stands while the video plays: WAKE)
-            if (contextTime.stood()) {
-                if (now !== woken) {
-                    woken = now;
-                    wake(ctx);
-                }
-            } else if (this.media0 < 0) {
+            if (this.media0 < 0) {
                 this.anchor();
             } else if (fit === fit) {
                 this.err = fit - (this.media0 - this.at0);
                 var big = Math.abs(this.err) > BIG_S;
                 this.bigSince = big ? (this.bigSince < 0 ? now : this.bigSince) : -1;
                 var sure = this.clock.points() >= SURE_POINTS;
+                this.learn();
                 var huge = Math.abs(this.err) > HUGE_S;
                 if (huge || !sure && Math.abs(this.err) > SETTLE_S || big && now - this.bigSince >= BIG_MS / 1000) {
                     soundStats[huge ? 'jumps' : sure ? 'resyncs' : 'settles']++;
@@ -897,12 +941,12 @@ export class SoundStandIn {
                 } else {
                     this.schedule();
                 }
-            } else {
+            } else if (!contextTime.stood()) {
                 this.schedule();
             }
         }
         this.feed();
-        var behind = this.now() - BEHIND_S;
+        var behind = timeOf(this.video) - BEHIND_S;
         while (this.pieces.length && this.pieces[0].to < behind) {
             var gone = this.pieces.shift() as Piece;
             if (gone.node) {
@@ -935,6 +979,7 @@ function joined(parts: Uint8Array[]): Uint8Array {
 
 /** For tests: the stretch worker and the context made anew */
 export function forgetSound(): void {
+    aheads = null;
     worker = null;
     standIns = 0;
     clearTimeout(idleTimer);

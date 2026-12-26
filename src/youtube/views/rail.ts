@@ -127,6 +127,8 @@ export class Rail implements KeyHandler {
     private fitsAtLoad = false;
     /** A fit was put off while a look was tried (fit) */
     private fitOwed = false;
+    /** The last fit found nothing laid out: a video over the page, a screen without the sidebar (main.ts fitUnfitted) */
+    unfitted = false;
     /** Edit mode (null: not in it), and its parts (made on its first use) */
     private editing: Editing | null = null;
     private editParts: { dim: HTMLElement; title: HTMLElement; hint: HTMLElement; line: HTMLElement; reset: HTMLElement; marks: HTMLElement[] } | null = null;
@@ -268,8 +270,8 @@ export class Rail implements KeyHandler {
     /** The open sidebar as narrow as its names allow, none cut, the same room on both sides: its entries as wide as the widest name, after as much room as their icon has
      * before it; the shade with the same room after them as before them (ui/theme.ts setRailWidth). Read from the layout
      * (the names', the icon's and the entries' places), so it holds for any language, font and stylesheet. Nothing where
-     * the entries are not laid out (a screen without the sidebar, edit mode): the stylesheet's width stays until the
-     * next fit */
+     * the entries are not laid out (under a video, a screen without the sidebar, edit mode): the width stays until the
+     * next fit, which main.ts asks for once they are (unfitted) */
     fit(): void {
         clearTimeout(this.fitTimer);
         if (this.editing) {
@@ -292,6 +294,7 @@ export class Rail implements KeyHandler {
         }
         var first = this.els[this.shown[0]];
         var icon = first ? first.querySelector('.by-rail-icon') as HTMLElement : null;
+        this.unfitted = !label || !icon;
         if (!label || !icon) {
             return;
         }

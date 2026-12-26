@@ -15,7 +15,7 @@
 
 import { getText } from '../core/http.js';
 import { tr } from '../core/i18n.js';
-import { cleanText, Cue, parseVtt, pieceAt, SubtitleTrack } from './subtitles.js';
+import { cleanText, Cue, nextPiece, parseVtt, pieceAt, SubtitleTrack } from './subtitles.js';
 import { Job, offThreadComing, offThreadJob } from '../api/off-thread.js';
 import { prefs } from '../api/prefs.js';
 import { note } from './play-log.js';
@@ -32,6 +32,9 @@ var REFUSED_MS = 60 * 60 * 1000;
 var refusedAt = 0;
 /** Gaps between cues shorter than this keep the previous cue shown (YouTube's 10 ms cues between lines) */
 var GAP_S = 0.1;
+/** A piece shorter than this is left out, the text before standing until the next: YouTube's cue between two lines, the
+ * upper one alone, which a change shown on time would flash between the two */
+var SHORT_S = 0.02;
 /** Lines parsed per slice (~25 ms on the TV) */
 var SLICE_LINES = 600;
 /** Two lines with a pause this long between them are not paired (the second would show long before it is said) */
@@ -51,17 +54,14 @@ export var CAPTION_STYLES = [
 ];
 
 /** The text shown at a time (null: none); styled: in a Subtitle style; stop: stop parsing; nextAt: when the text
- * changes after a time (-1: not known), for a style shown on time (sentences), and timed: whether it has anything to
- * show that way now; source: the WebVTT it was made of
- * (loadCaptions keeps it, for restyledFrom); changed: set by who shows it, called when what it shows at a time became
- * another by itself (sentences made); sized: the subtitle size changed, the video at a time (sentences are as long as
- * fit it) */
+ * changes after a time (-1: not known, or never); source: the WebVTT it was made of (loadCaptions keeps it, for
+ * restyledFrom); changed: set by who shows it, called when what it shows at a time became another by itself (sentences
+ * made); sized: the subtitle size changed, the video at a time (sentences are as long as fit it) */
 export interface Captions {
     textAt(t: number): string | null;
     styled?: boolean;
     stop?(): void;
-    nextAt?(t: number): number;
-    timed?(): boolean;
+    nextAt(t: number): number;
     source?: string;
     changed?: (() => void) | null;
     sized?(at: number): void;
@@ -80,14 +80,14 @@ export function restyles(track: Captions, from: string, to: string): boolean {
     return from !== to && (!!track.styled || from === 'sentences' || to === 'sentences');
 }
 
-/** track in style to, made again from the file it was made of, without asking YouTube for it again: for a change to or
- * from sentence by sentence (null otherwise, or if its file was not kept: then it is loaded again, as before). at:
- * where the video plays (s; captionsOf) */
-export function restyledFrom(track: Captions, from: string, to: string, live?: boolean, at?: () => number): Captions | null {
-    if (!track.source || from === to || from !== 'sentences' && to !== 'sentences') {
+/** track in style to, made again from the file it was made of, without asking YouTube for it again (null if its file
+ * was not kept, or for a live stream, whose file grows: then it is loaded again). at: where the video plays (s;
+ * captionsOf) */
+export function restyledFrom(track: Captions, to: string, live?: boolean, at?: () => number): Captions | null {
+    if (!track.source || live) {
         return null;
     }
-    var again = captionsOf(track.source, to, live, at);
+    var again = captionsOf(track.source, to, false, at);
     again.source = track.source;
     return again;
 }
@@ -280,6 +280,12 @@ class SpeechTrack implements Captions {
         return this.texts[this.last];
     }
 
+    /** When the text shown changes next after t (seconds; -1: not known, or never), as SentenceTrack's: on the 2017 TV
+     * (2026-12-20) a word came 105-160 ms late in the middle by the time updates alone, up to 365 */
+    nextAt(t: number): number {
+        return t < this.end ? nextPiece(this.starts, this.last, t, this.end) : -1;
+    }
+
     /** Stop parsing (other subtitles, another style, or the player closed) */
     stop(): void {
         this.stopped = true;
@@ -310,7 +316,7 @@ class SpeechTrack implements Captions {
     private add(c: Cue): void {
         // A cue overlapping the previous one starts at its end (YouTube's never overlap)
         var start = Math.max(c.start, this.end);
-        if (c.end <= start) {
+        if (c.end - start < SHORT_S) {
             return;
         }
         // Nothing shows in a gap
@@ -389,8 +395,11 @@ class SentenceTrack implements Captions {
     /** When the text shown changes next after t (seconds; -1: not known, or never): the player shows it then, not at
      * the time update after (own-player.ts armSubtitle) */
     nextAt(t: number): number {
+        if (this.instead) {
+            return this.instead.nextAt(t);
+        }
         var starts = this.starts;
-        if (this.instead || !starts.length || !(t >= this.from && t < this.to)) {
+        if (!starts.length || !(t >= this.from && t < this.to)) {
             return -1;
         }
         if (t < starts[0]) {
@@ -400,12 +409,8 @@ class SentenceTrack implements Captions {
         if (t < this.ends[k]) {
             return this.ends[k];
         }
-        return k + 1 < starts.length ? starts[k + 1] : -1;
-    }
-
-    /** Whether there are sentences to show on time (not before the first are made, nor shown as word by word) */
-    timed(): boolean {
-        return !this.instead && this.starts.length > 0;
+        // (after a part's last: where the part ends, and what follows is to be here)
+        return k + 1 < starts.length ? starts[k + 1] : this.to < Infinity ? this.to : -1;
     }
 
     /** The subtitle size changed: made again if its sentences are of another length (those here stay shown until the

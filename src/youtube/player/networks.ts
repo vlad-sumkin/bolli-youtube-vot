@@ -28,14 +28,18 @@ var answeredAt = 0;
 var down = false;
 var backs: (() => void)[] = [];
 /** Google's addresses for a connection check (an empty 204, nothing of the viewer's sent), taken in turn by the probe:
- * none is one the app waits on otherwise (the TV's browser opens at most 6 connections to a host, and during a drop
- * www.youtube.com's fill with requests that hang: a probe there waited behind them, on the TV 2026-11-15); and the
- * browser keeps trying to connect for a probe that timed out, on a growing wait (1, 2, 4, 8 s…), so 6 probes to one
- * host during a drop leave the next one after the line's return waiting for one of those: one probe on its way at a
- * time (due), spread over eight, leave each host fewer than 6 through a drop of minutes */
-var PROBES = ['https://www.gstatic.com/generate_204', 'https://connectivitycheck.gstatic.com/generate_204',
-    'https://clients3.google.com/generate_204', 'https://www.google.com/generate_204', 'https://play.googleapis.com/generate_204',
-    'https://clients1.google.com/generate_204', 'https://connectivitycheck.android.com/generate_204', 'https://google.com/generate_204'];
+ * none is one the app asks otherwise (the TV's browser opens at most 6 connections to a host, and during a drop
+ * www.youtube.com's fill with requests that hang: a probe there waited behind them, on the TV 2026-11-15; nor
+ * www.gstatic.com, the pictures of Settings and the sign-in); and the browser keeps trying to connect for a probe that
+ * timed out (up to 4 min, on a growing wait: 1, 2, 4, 8 s…), so 6 probes to one host during a drop leave the next one
+ * after the line's return waiting for one of those. One probe on its way at a time (due), about one every 3 s in a
+ * drop that swallows packets: eight hosts were full after ~2.5 min (a 3 min drop seen back ~4 s after its return on
+ * the TV, 2026-12-18, a 30 s one in 0.7 s); sixteen hold ~5 each by the time the probe eases to every 30 s (5 min,
+ * PROBE_BACKOFF), and those connects end before more come */
+var PROBES = ['connectivitycheck.gstatic.com', 'clients3.google.com', 'www.google.com', 'play.googleapis.com', 'clients1.google.com',
+    'connectivitycheck.android.com', 'google.com', 'clients2.google.com', 'clients4.google.com', 'android.clients.google.com',
+    'clients5.google.com', 'ssl.gstatic.com', 'clients6.google.com', 'www.google.co.uk', 'fonts.gstatic.com', 'www.google.de'
+].map(function (host) { return 'https://' + host + '/generate_204'; });
 var probeTurn = 0;
 /** A probe still on its way when the next is due is looked at again this often (ms) */
 var PROBE_POLL_MS = 100;
@@ -52,8 +56,13 @@ var PROBE_STANDING_WAIT_MS = 3000;
  * the next is a request of its own */
 var PROBE_STANDING_MS = 1000;
 /** How often a picture that stands asks the probe after it has stood so long (ms; before the first: PROBE_STANDING_MS):
- * fewer probes waiting to connect per host through a long drop (above), and few through a TV left standing offline */
-var PROBE_BACKOFF: number[][] = [[60000, 5000], [300000, 30000]];
+ * few through a TV left standing offline. Not sooner: a drop that swallows what is sent has each probe waited for
+ * (due: one at a time, PROBE_STANDING_WAIT_MS each), about one every 3 s over PROBES' sixteen hosts (above: fewer than
+ * the browser's 6 each through 5 minutes); a step to 5 s after a minute cost a 3 min drop 5.0 s after its
+ * return on the TV (big run F3, 2026-12-18), the line seen back within ~1 s in the first minute. Where the TV refuses
+ * them at once (no route: the router off) each is two requests a second (the second host asked, probe), none leaving
+ * the TV. None while the app is out of sight (hidden) */
+var PROBE_BACKOFF: number[][] = [[300000, 30000]];
 
 /** The last probe: when it was asked, its answer once in (null: on its way), and the ask itself */
 var probing: { at: number; answered: boolean | null; asked: Promise<boolean> } | null = null;
@@ -115,7 +124,22 @@ function standingGap(stood: number): number {
 }
 
 function awaitOn(): void {
-    awaitTimer = setTimeout(due, standingGap(Date.now() - awaitSince)) as unknown as number;
+    awaitTimer = hidden() ? 0 : setTimeout(due, standingGap(Date.now() - awaitSince)) as unknown as number;
+}
+
+/** The app out of sight: a standing picture's probe waits (nobody waits on it there, and nothing is asked in a loop
+ * meanwhile); back in front it is asked at once, every PROBE_STANDING_MS again (the standing counted from then) */
+function hidden(): boolean {
+    return typeof document !== 'undefined' && !!document.hidden;
+}
+
+/** (while a picture stands, its timer is set exactly while the app is in sight: awaitOn and due set none while it is
+ * hidden; one hidden meanwhile fires and stops there, due. So a 'visible' that changes nothing does nothing) */
+function shownOrHidden(): void {
+    if (awaited && !awaitTimer && !hidden()) {
+        awaitSince = Date.now();
+        due();
+    }
 }
 
 /** A standing picture's probe is due: asked, unless one is still on its way. One at a time: each that times out
@@ -123,6 +147,10 @@ function awaitOn(): void {
  * return wait behind them (a flaky line's drops took 2-4 s to be seen, on the TV 2026-11-15); the one on its way is
  * waited for (its connect is retried 1 and 3 s after it went: the line's return is seen within ~2 s) */
 function due(): void {
+    if (hidden()) {
+        awaitTimer = 0;
+        return;
+    }
     if (probing && probing.answered === null) {
         awaitTimer = setTimeout(due, PROBE_POLL_MS) as unknown as number;
         return;
@@ -208,6 +236,9 @@ export function onLineBack(f: () => void): void {
 if (typeof window !== 'undefined' && window.addEventListener) {
     window.addEventListener('offline', lineLost);
     window.addEventListener('online', function () { lineUp(true); });
+}
+if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', shownOrHidden);
 }
 
 /** u on the first of its networks that has not failed lately (its own, then the others in mn's order); if all have,

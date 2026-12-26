@@ -90,6 +90,9 @@ jobs:
           UPSTREAM_TAG: ${{ steps.check.outputs.upstream_tag }}
           UPSTREAM_VER: ${{ steps.check.outputs.upstream_ver }}
         run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
           if ! git remote get-url upstream >/dev/null 2>&1; then
             git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
           fi
@@ -142,12 +145,14 @@ jobs:
       - name: Commit, tag, and push main
         if: steps.check.outputs.needs_sync == 'true'
         env:
+          UPSTREAM_TAG: ${{ steps.check.outputs.upstream_tag }}
           UPSTREAM_VER: ${{ steps.check.outputs.upstream_ver }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit -m "chore: sync upstream Bolli YouTube ${UPSTREAM_VER}"
+          git merge-base --is-ancestor "refs/tags/${UPSTREAM_TAG}^{commit}" HEAD
           git tag -a "v${UPSTREAM_VER}-vot" -m "Bolli YouTube VOT ${UPSTREAM_VER}"
           git push origin "HEAD:main" "v${UPSTREAM_VER}-vot"
 

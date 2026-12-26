@@ -151,6 +151,32 @@ function newFrame(): HTMLIFrameElement {
     return frame;
 }
 
+/** Whether the TV's line is down now (the player's: player/networks.ts lineDown, given by setLineDown): while it is,
+ * a hanging request is not asked again on a timer (api/streams.ts patient: it could not be answered, and would hold
+ * one of the browser's few connections to YouTube that the line's return needs; the return asks at once, askAnew),
+ * no answer through Onesie's server is not held against it (api/onesie.ts ask), and a request without an answer is
+ * noted, not warned of (lineLevel) */
+var lineIsDown: () => boolean = function () { return false; };
+
+export function setLineDown(f: () => boolean): void {
+    lineIsDown = f;
+}
+
+export function lineDownNow(): boolean {
+    return lineIsDown();
+}
+
+/** Whether a request's failure e is the line's: no answer while the line is down */
+export function lostToLine(e: unknown): boolean {
+    return noAnswer(e) && lineDownNow();
+}
+
+/** The Error log's level for a request's failure e: the line's (lostToLine), which the player tells, noted ('info');
+ * else 'warn' */
+function lineLevel(e: unknown): 'info' | 'warn' {
+    return lostToLine(e) ? 'info' : 'warn';
+}
+
 /** True when e (an Error, or a NoStreams with the message as reason) means no answer came at all: the network is
  * down or youtube.com did not load, rather than YouTube refusing a request */
 export function noAnswer(e: unknown): boolean {
@@ -220,7 +246,7 @@ export function tvPage(): Promise<TvPage> {
     if (!tv) {
         tvAt = Date.now();
         tv = youtubePage().then(function (w) {
-            return send(w, 'GET', '/tv', null, {});
+            return send(w, 'GET', '/tv', null, {}, true);
         }).then(function (html) {
             var context = objectAt(html, '"INNERTUBE_CONTEXT":');
             var key = /"INNERTUBE_API_KEY":"([^"]+)"/.exec(html);
@@ -240,7 +266,7 @@ export function tvPage(): Promise<TvPage> {
         });
         tv.then(null, function (e: unknown) {
             // (told: the app's client details come from this page, and every request is made with them)
-            problemOf('warn', 'request', 'YouTube\'s TV page (the app\'s client details)', e);
+            problemOf(lineLevel(e), 'request', 'YouTube\'s TV page (the app\'s client details)', e);
             tv = null;
         });
     }
@@ -348,7 +374,7 @@ export function innertubeToken(token: string, endpoint: string, body: { [key: st
 /** POST to Google's OAuth service from youtube.com, as YouTube's TV app sends it: with one of its OAuth clients (an
  * account's clientIdName: 0, used by new sign-ins, or 1; from the /tv page if the cache lacks it), plus its secret
  * when secret. Resolves to the status and the JSON reply (null: not JSON). */
-export function oauth(path: string, fields: { [key: string]: string }, secret: boolean, which?: number): Promise<{ status: number; reply: any; text: string }> {
+export function oauth(path: string, fields: { [key: string]: string }, secret: boolean, which?: number, shared?: boolean): Promise<{ status: number; reply: any; text: string }> {
     var n = which === 1 ? 1 : 0;
     return Promise.all<any>([youtubePage(), tvClient().then(function (t) { return t.oauth[n] ? t : tvPage(); })]).then(function (got) {
         var client = (got[1] as Client).oauth[n];
@@ -362,7 +388,7 @@ export function oauth(path: string, fields: { [key: string]: string }, secret: b
         for (var key in fields) {
             body[key] = fields[key];
         }
-        return answer(got[0], 'POST', path, JSON.stringify(body), { 'Content-Type': 'application/json' }).then(function (r) {
+        return answer(got[0], 'POST', path, JSON.stringify(body), { 'Content-Type': 'application/json' }, false, shared).then(function (r) {
             var reply = null;
             try {
                 reply = JSON.parse(r.text);
@@ -455,7 +481,7 @@ function ask(endpoint: string, body: { [key: string]: unknown }, signedIn: () =>
  * what the viewer meets is noted where it is shown. e back (told of: failures.ts noteFailed does not note it once
  * more, as a live chat's poll failing would be two lines each time) */
 function failedFor(endpoint: string, signedIn: boolean, e: unknown): unknown {
-    problemOf('warn', 'request', endpoint + (signedIn ? ' (signed in)' : ' (guest)'), e);
+    problemOf(lineLevel(e), 'request', endpoint + (signedIn ? ' (signed in)' : ' (guest)'), e);
     return e;
 }
 
@@ -559,7 +585,7 @@ function renew(w: Window, identity?: Identity): Promise<{ token: string; channel
     var signedIn = function (): boolean { return !!ownersKept(w)[last!.ownerObfuscatedGaiaId]; };
     var wasSignedIn = signedIn();
     if (!renewing[account]) {
-        var asked = renewing[account] = oauth('/o/oauth2/token', { refresh_token: refresh, grant_type: 'refresh_token' }, true, credentials.clientIdName).then(function (r) {
+        var asked = renewing[account] = oauth('/o/oauth2/token', { refresh_token: refresh, grant_type: 'refresh_token' }, true, credentials.clientIdName, true).then(function (r) {
             // Signed out meanwhile: do not write the token back
             if (wasSignedIn && !signedIn()) {
                 return null;
@@ -1016,47 +1042,106 @@ function stored(w: Window, key: string): unknown {
     }
 }
 
+/** A shared request on its way (answer's shared): when it was last sent (ms), whether the line was down then, and how
+ * to send it again */
+interface OnWay {
+    at: number;
+    down: boolean;
+    again: () => void;
+}
+
+var sharedOnWay: OnWay[] = [];
+
+/** The line answers again after a loss, last lost at lostAt (ms; player/own-player.ts lineBack): a shared request
+ * still on its way that went while it was down or before that loss was sent over the drop, on a connection the browser
+ * may keep hanging for the request's own time (TIMEOUT_MS), and holds every caller of it (on the TV 2026-12-19:
+ * Onesie's redirector request, the picture back 17.9 s after the line, where the redirector then answered in 17 ms):
+ * sent again at once, the hung one let go; its callers get the new one's answer. One sent since the line was up again
+ * (by an earlier notice of this return, or a notice with no loss) goes on */
+export function answerAnew(lostAt: number): void {
+    // (a copy: one whose page is gone settles, and leaves the list, as it is sent)
+    sharedOnWay.slice().forEach(function (one) {
+        if (one.down || one.at < lostAt) {
+            one.again();
+        }
+    });
+}
+
 /** A request from the youtube.com page (its own XMLHttpRequest, so its origin and cookies); resolves with any
- * status (binary: the reply as bytes, with credentials) */
+ * status (binary: the reply as bytes, with credentials). shared: a lookup callers wait on together, safe to send
+ * twice (a GET, a config, a token's renewal): sent again at the line's return (answerAnew) */
 export function answer(w: Window, method: string, url: string, body: string | Uint8Array | null, headers: { [name: string]: string },
-    binary?: boolean): Promise<{ status: number; text: string; data?: ArrayBuffer }> {
+    binary?: boolean, shared?: boolean): Promise<{ status: number; text: string; data?: ArrayBuffer }> {
     return new Promise<{ status: number; text: string; data?: ArrayBuffer }>(function (resolve, reject) {
-        var unanswered = function (): void {
-            clearTimeout(guard);
-            reject(new Error('YouTube did not answer'));
-        };
-        // Also this app's own timer: the page's (xhr.timeout) goes with the page, which would leave the request, and
-        // whatever waits on it (a token renewal, the player script), unsettled for good
-        var guard = setTimeout(function () {
+        var xhr: XMLHttpRequest | null = null;
+        var guard = 0;
+        var abort = function (): void {
             try {
-                xhr.abort();
+                (xhr as XMLHttpRequest).abort();
             } catch (e) {
                 // (the page gone)
             }
-            unanswered();
-        }, TIMEOUT_MS + GUARD_MS);
-        try {
-            var xhr = new (w as unknown as { XMLHttpRequest: typeof XMLHttpRequest }).XMLHttpRequest();
-            xhr.open(method, url);
-            for (var name in headers) {
-                xhr.setRequestHeader(name, headers[name]);
+        };
+        // (kept for a shared request alone: the others make nothing more than before)
+        var onWay: OnWay | null = shared ? { at: 0, down: false, again: function (): void {
+            // (the hung one let go: its events no longer heard)
+            var hung = xhr as XMLHttpRequest;
+            hung.onload = hung.onerror = hung.ontimeout = hung.onabort = null;
+            abort();
+            go();
+        } } : null;
+        var settle = function (): void {
+            clearTimeout(guard);
+            if (onWay) {
+                var at = sharedOnWay.indexOf(onWay);
+                if (at >= 0) {
+                    sharedOnWay.splice(at, 1);
+                }
             }
-            xhr.timeout = TIMEOUT_MS;
-            if (binary) {
-                // (as YouTube's player sends its video servers' requests)
-                xhr.responseType = 'arraybuffer';
-                xhr.withCredentials = true;
+        };
+        var unanswered = function (): void {
+            settle();
+            reject(new Error('YouTube did not answer'));
+        };
+        var go = function (): void {
+            if (onWay) {
+                onWay.at = Date.now();
+                onWay.down = lineDownNow();
             }
-            xhr.onload = function () {
-                clearTimeout(guard);
-                resolve(binary ? { status: xhr.status, text: '', data: xhr.response as ArrayBuffer } : { status: xhr.status, text: xhr.responseText });
-            };
-            xhr.onerror = xhr.ontimeout = xhr.onabort = unanswered;
-            xhr.send(body);
-        } catch (e) {
-            // The page gone before the request went
-            unanswered();
+            // Also this app's own timer: the page's (xhr.timeout) goes with the page, which would leave the request, and
+            // whatever waits on it (a token renewal, the player script), unsettled for good
+            clearTimeout(guard);
+            guard = setTimeout(function () {
+                abort();
+                unanswered();
+            }, TIMEOUT_MS + GUARD_MS) as unknown as number;
+            try {
+                var one = xhr = new (w as unknown as { XMLHttpRequest: typeof XMLHttpRequest }).XMLHttpRequest();
+                one.open(method, url);
+                for (var name in headers) {
+                    one.setRequestHeader(name, headers[name]);
+                }
+                one.timeout = TIMEOUT_MS;
+                if (binary) {
+                    // (as YouTube's player sends its video servers' requests)
+                    one.responseType = 'arraybuffer';
+                    one.withCredentials = true;
+                }
+                one.onload = function () {
+                    settle();
+                    resolve(binary ? { status: one.status, text: '', data: one.response as ArrayBuffer } : { status: one.status, text: one.responseText });
+                };
+                one.onerror = one.ontimeout = one.onabort = unanswered;
+                one.send(body);
+            } catch (e) {
+                // The page gone before the request went
+                unanswered();
+            }
+        };
+        if (onWay) {
+            sharedOnWay.push(onWay);
         }
+        go();
     });
 }
 
@@ -1098,8 +1183,8 @@ function fromPage(url: string, body: unknown, headers: { [name: string]: string 
 }
 
 /** A request from the youtube.com page: the reply text (non-2xx: rejects with an Error that has the status) */
-function send(w: Window, method: string, url: string, body: string | null, headers: { [name: string]: string }): Promise<string> {
-    return answer(w, method, url, body, headers).then(function (r) {
+function send(w: Window, method: string, url: string, body: string | null, headers: { [name: string]: string }, shared?: boolean): Promise<string> {
+    return answer(w, method, url, body, headers, false, shared).then(function (r) {
         if (r.status < 200 || r.status >= 300) {
             var refusal = new Error('YouTube answered ' + r.status) as Error & { status: number; body: string };
             refusal.status = r.status;

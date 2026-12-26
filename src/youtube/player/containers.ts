@@ -181,7 +181,9 @@ export function parseCues(data: ArrayBuffer, length: number, duration: number): 
         var next = cues[i + 1];
         segments.push({
             start: cues[i].time * scale / 1e9,
-            end: next ? next.time * scale / 1e9 : duration,
+            // (the last one's no earlier than its start, whatever length is told, none: the ends stay in order,
+            // which dash.ts segmentAt finds by)
+            end: next ? next.time * scale / 1e9 : Math.max(duration, cues[i].time * scale / 1e9),
             from: segmentStart + cues[i].pos,
             to: (next ? segmentStart + next.pos : length) - 1
         });
@@ -204,6 +206,34 @@ export function segmentStart(data: ArrayBuffer): number {
     // (a full box: version first)
     var time = view.getUint8(tfdt + 8) === 1 ? u64(view, tfdt + 12) : view.getUint32(tfdt + 12);
     return time / scale;
+}
+
+/** Every top-level emsg box of an MP4 segment renamed free, in place (its size and every other byte as they were):
+ * how many. The parsers of webOS 1-2's browsers (WebKit of 2013-14) refuse a top-level emsg, the event box YouTube
+ * puts into every live segment, and fail the whole source with element error 4 (issue #46; LG's webOS 1.2 and 2.0
+ * emulators, 2026-12-21: a live segment as sent failed so, with emsg cut out or renamed free it went in); every
+ * parser skips a free box. (findBox's walk: a box sized 0, to the end, ends it, as does a WebM's first word, its
+ * EBML id read as a size of 440 MB) */
+export function hideEvents(data: ArrayBuffer): number {
+    var view = new DataView(data);
+    var hidden = 0;
+    for (var box = findBox(view, 0, data.byteLength, 'emsg'); box; box = findBox(view, box.at + box.size, data.byteLength, 'emsg')) {
+        // ('free')
+        view.setUint32(box.at + 4, 0x66726565);
+        hidden++;
+    }
+    return hidden;
+}
+
+/** An MP4's top-level boxes as "type size, ..." (for the play log; one sized under 8 ends the list) */
+export function topBoxes(data: ArrayBuffer): string {
+    var view = new DataView(data);
+    var boxes: string[] = [];
+    for (var at = 0, size = 8; size >= 8 && at + 8 <= data.byteLength; at += size) {
+        size = view.getUint32(at);
+        boxes.push(boxType(view, at) + ' ' + size);
+    }
+    return boxes.join(', ');
 }
 
 /** Where each numbered piece of a format begins (s), from its init piece's own text, "Segment-Durations-Ms:
@@ -657,7 +687,7 @@ function boxType(view: DataView, at: number): string {
 }
 
 /** An init section rescaled for playback at s times the pace (player/pace.ts): an MP4's media timescale (moov > trak >
- * mdia > mdhd) and movie timescale (mvhd) times s, in place; a WebM's TimecodeScale (Segment > Info) over s, and its
+ * mdia > mdhd) and movie timescale (mvhd) times s; a WebM's TimecodeScale (Segment > Info) over s, and its
  * tracks' DefaultDuration (nanoseconds, not the scale's ticks) over s. Every time in it and in the segments after it
  * (decode times, durations, the edit list, a cluster's timecode, a block's offset and its frame's length) then counts
  * 1/s as many seconds, and the TV's Media Source, which plays only at 1x, plays the content s times as fast. A frame's
@@ -665,28 +695,25 @@ function boxType(view: DataView, at: number): string {
  * apart, the picture standing) and overlapping above it. The new scale is a whole number, so the factor it makes is s
  * only to its rounding: that exact factor is returned (the media timescale's new over its old, a WebM's old scale over
  * its new) and is the one every time told to or read from the element is converted by; factor 0: not an init (a media
- * segment, the usual) or nothing found to scale, the bytes untouched. bytes: the init rescaled, the same array changed
- * unless a WebM's number needed more bytes than it had (then a copy, the sizes of the elements around it grown with
- * it). The init begins the bytes (an append may carry a segment behind it). */
-export function rescaleInit(bytes: Uint8Array, s: number): { bytes: Uint8Array; factor: number } {
-    var none = { bytes: bytes, factor: 0 };
-    if (bytes.length < 8) {
-        return none;
-    }
-    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+ * segment, the usual) or nothing found to scale. bytes: the init rescaled, a copy (an engine may append its init again;
+ * where a WebM's number needed more bytes than it had, the sizes of the elements around it grown with it). The init begins the bytes (an append may carry a segment behind it). */
+export function rescaleInit(data: Uint8Array, s: number): { bytes: Uint8Array; factor: number } {
+    var none = { bytes: data, factor: 0 };
     try {
-        return view.getUint32(0) === 0x1A45DFA3 ? rescaleWebm(bytes, s) : { bytes: bytes, factor: rescaleMp4(view, s) };
+        var view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+        var webm = isWebm(data);
+        if (!webm && !/ftyp|moov/.test(boxType(view, 0))) {
+            return none;
+        }
+        var bytes = new Uint8Array(data);
+        return webm ? rescaleWebm(bytes, s) : { bytes: bytes, factor: rescaleMp4(new DataView(bytes.buffer), s) };
     } catch (e) {
-        // (a box cut short: not one to scale)
+        // (under 8 bytes, or a box cut short: not one to scale)
         return none;
     }
 }
 
 function rescaleMp4(view: DataView, s: number): number {
-    var first = boxType(view, 0);
-    if (first !== 'ftyp' && first !== 'moov') {
-        return 0;
-    }
     var moov = findBox(view, 0, view.byteLength, 'moov');
     if (!moov || moov.at + moov.size > view.byteLength) {
         return 0;

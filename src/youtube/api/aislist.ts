@@ -18,13 +18,30 @@
 // keys' and the start's way), never while a video plays, the app is hidden or its screen is off (that look is dropped,
 // not waited for: the next screen shown asks again). A look that kept nothing (no answer, no list, one the storage
 // refused) waits twice as long as the one before, from a minute to the hour, before the next. The list itself is
-// fetched only when that version is newer than the one kept (theSiegs' ids, which it is made from, every ~6 h). A
+// fetched only when that version is newer than the one kept (AiSList's lists by id, about three times a day). A
 // setting turned on with no list kept asks a few seconds after it, or after the next screen shown (SETTLE_MS: it comes
 // for the screens drawn after it either way). Nothing is asked per tile.
+//
+// A channel the viewer marks as an AI channel (a tile's menu: main.ts aiItem) is also sent to AiSList's reviewers
+// (unless Settings › Add-ons › AiSList › Send to AiSList is off, prefs.ts aiReport: then nothing is looked up or sent), as
+// AiSList's own browser extension sends one (AiBlock for YouTube 1.1.6, read from its published package): one POST to
+// its server with the channel's handle, the video's address and a name, no login, no key; its volunteers look at each
+// report before a channel goes on the list (reportAi; its maintainers' OK for an app to send there as the extension
+// does: github.com/Override92/AiSList/issues/479, 2026-12-14, no name nor limit asked for). The name is the one the
+// viewer typed in Settings (prefs.ts aiName, each account's own; the extension too sends what its user types), else no
+// one's but saying Bolli sent it (prefs.ts AI_NAME). Only on that mark (never for Always show nor a mark taken off),
+// once the menu has closed and its frame is drawn, never later: a report that got nowhere is not sent again by itself
+// (the mark stays the viewer's own, and the toast says so). A channel marked, taken off and marked again is sent again:
+// each mark is the viewer's own doing, and the menu offers it only for a channel neither AiSList's blocklist nor the
+// viewer has. The handle comes from what the tile and its video already hold (api/channel.ts channelHandle): the menu's
+// items, loaded for the menu just shown; else the video's details (kept, else asked); the channel's page (kept, else
+// asked) only where neither names the handle. So the report itself, and before it from none (the menu or the kept
+// details name the handle) to two (details and page both asked): 3 requests at most. Not sent for a channel AiSList's
+// blocklist has by its id (a tile goes by the name: the id may know more).
 
-import { getBytes, getJson } from '../core/http.js';
+import { getBytes, getJson, postText } from '../core/http.js';
 import { forgetAll, load, loadRaw, save, saveRaw } from '../core/store.js';
-import { prefs, setPref } from './prefs.js';
+import { AI_NAME, prefs, setPref } from './prefs.js';
 
 /** Where the list and its version are (github.com/aktiwers/bolli-aislist, its README); '': nothing asked, no list */
 var BASE = 'https://raw.githubusercontent.com/aktiwers/bolli-aislist/list/';
@@ -56,6 +73,8 @@ var META_KEY = 'youtube.aislistMeta';
 var LABELS_KEY = 'youtube.aiLabelled';
 /** Videos hidden on this TV (About AiSList) */
 var HIDDEN_KEY = 'youtube.aiHidden';
+/** Where a mark is reported (AiSList's server, as its extension sends there) */
+var REPORT_URL = 'https://api.aisloplist.com';
 
 /** Why a video counts as made with AI: AiSList's blocklist or the viewer's own AI channels ('list'), its warn list
  * ('maybe'), YouTube's label ('label'); '' none */
@@ -348,6 +367,37 @@ export function setAiChannel(name: string, isAi: boolean): void {
     var without = function (names: string[]): string[] { return names.filter(function (n) { return n !== name; }); };
     setPref(isAi ? 'aiNever' : 'aiChannels', without(isAi ? p.aiNever : p.aiChannels));
     setPref(isAi ? 'aiChannels' : 'aiNever', without(isAi ? p.aiChannels : p.aiNever).concat([name]));
+}
+
+/** How a mark's report went: sent to AiSList, known there already (on its blocklist: none sent), failed (no handle
+ * found, no answer, refused: 502 is AiSList's server offline), or off (Settings › Add-ons › AiSList › Send to AiSList:
+ * the mark is the viewer's own alone) */
+export type Report = 'sent' | 'known' | 'failed' | 'off';
+
+/** A channel the viewer marked as an AI channel, from a tile of video, reported to AiSList's reviewers as its extension
+ * reports one: its id and handle as found (find: api/channel.ts channelHandle, which may ask YouTube), then one POST
+ * under reportName, its answer not read (the extension shows its optional message; the toast says the same). With
+ * the setting off (prefs aiReport) nothing is looked for and nothing sent. Never rejects; once */
+export function reportAi(video: string, find: () => Promise<{ id: string; handle: string }>): Promise<Report> {
+    if (!prefs().aiReport) {
+        return Promise.resolve<Report>('off');
+    }
+    return find().then(function (c): Report | Promise<Report> {
+        if (!c.handle) {
+            return 'failed';
+        }
+        if (listed(c.id, true) === 'list') {
+            return 'known';
+        }
+        return postText(REPORT_URL, { channel_handle: c.handle, video_url: 'https://www.youtube.com/watch?v=' + video, username: reportName() },
+            { 'Content-Type': 'application/json; charset=utf-8' }).then(function (): Report { return 'sent'; });
+    }).then(null, function (): Report { return 'failed'; });
+}
+
+/** The name a report goes under: the one the viewer typed (Settings › Add-ons › AiSList, each account's own), else
+ * prefs.ts AI_NAME */
+export function reportName(): string {
+    return prefs().aiName || AI_NAME;
 }
 
 /** Whether a list setting is on (the list is asked for only then) */

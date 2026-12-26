@@ -8,7 +8,7 @@
 // (showLight); the colours chosen in Settings are rules made here (applyLook). Sizes are in 1280x720 layout units
 // (index.html zooms to the screen).
 
-import { h, LAYOUT_WIDTH } from '../core/dom.js';
+import { h, LAYOUT_WIDTH, toggleClass } from '../core/dom.js';
 import { forget, loadRaw, saveRaw } from '../core/store.js';
 import { tr } from '../core/i18n.js';
 import { prefDefault, Prefs, prefs, setPref, setPrefs } from '../api/prefs.js';
@@ -538,6 +538,13 @@ export function applyTheme(id: string): Theme {
     return current;
 }
 
+/** Settings › Speed › Slide animations as set (at the start, as an account's settings are taken, as it is chosen): off, one
+ * class has every screen, row and list at its place at once (app.css by-app--still). On the page itself: the player and
+ * the tile menu stand beside the app, not in it */
+export function applySlides(): void {
+    toggleClass(document.documentElement, 'by-app--still', !prefs().slides);
+}
+
 /** Settings › Theme › Colours › Background's own two: YouTube's dark page (the theme's stylesheet as it is) and its light one (the
  * theme's light stylesheet, made by tools/light_theme.mjs) */
 export var YOUTUBE_DARK = '#0f0f0f';
@@ -739,6 +746,11 @@ export function textOn(color: string): string {
 /** The stylesheets' own main text: YouTube's near-black on a light page, its near-white on a dark one */
 export function ownText(light: boolean): string {
     return light ? '#0f0f0f' : '#f1f1f1';
+}
+
+/** The highlight in force (YouTube's: white on a dark page, black on a light one) */
+export function highlightNow(): string {
+    return lookPart('highlight') || ownText(isLight(background()));
 }
 
 /** The page's grey text of the stylesheet's grey level (0..255) in the text's colour on back (#rrggbb, the background's
@@ -970,7 +982,7 @@ function inputRules(rules: string, color: string, style: string, text: string): 
 }
 
 /** A colour's red, green and blue, as rgba() takes them */
-function channelsOf(color: string): string {
+export function channelsOf(color: string): string {
     var n = parseInt(color.slice(1), 16);
     return (n >> 16 & 255) + ', ' + (n >> 8 & 255) + ', ' + (n & 255);
 }

@@ -12,7 +12,7 @@ var HOLD_GAP_MS = 350;
 /** A held key's jump is made once its repeats stop this long (ms; longer than a gap within the hold) */
 var HOLD_REST_MS = HOLD_GAP_MS + 50;
 /** A second press this soon after a first one jumps to the next or previous chapter instead (and each further press
- * as quick, another chapter) */
+ * as quick, another chapter), counted from where the first jumped from: the first jumps at once all the same */
 var DOUBLE_MS = 350;
 /** A press is a first one only this long after the press before: a held key starts repeating after ~0.5 s */
 var FRESH_MS = 700;
@@ -43,8 +43,11 @@ export function pressAim(p: Presses, seconds: number, now: number, at: number, p
     chapters: Chapter[] | null): number {
     var gap = now - p.at;
     var same = seconds * p.by > 0;
+    // (in a run of chapters, from the one the press before aimed at: its jump still on its way, else landed there,
+    // the playhead. Not -1 once it landed, as a chapter in the buffer does within the gap: Right went back to the
+    // first chapter, Left became 10 s)
     var to = same && gap < DOUBLE_MS && (p.chapterRun || p.gap >= FRESH_MS) && chapters ?
-        chapterJump(chapters, p.chapterRun ? pending : p.firstFrom, seconds) : -1;
+        chapterJump(chapters, !p.chapterRun ? p.firstFrom : pending >= 0 ? pending : at, seconds) : -1;
     var fresh = !same || gap >= HOLD_GAP_MS;
     p.at = now;
     p.gap = gap;
@@ -64,8 +67,10 @@ export function pressAim(p: Presses, seconds: number, now: number, at: number, p
     return Math.max(w.from, Math.min(w.to - 1, from + (seconds < 0 ? -step : step)));
 }
 
-/** How long the jump the last press aimed waits (ms; 0: at once): a held key's until its repeats stop; with chapters
- * until a quick second press (to a chapter instead) can no longer come, not a jump there and back */
-export function pressWait(p: Presses, chapters: Chapter[] | null): number {
-    return p.held ? HOLD_REST_MS : chapters && chapters.length && !p.chapterRun ? DOUBLE_MS : 0;
+/** How long the jump the last press aimed waits (ms; 0: at once): a held key's until its repeats stop. A single press
+ * on a video with chapters jumped DOUBLE_MS later, for a quick second press to a chapter not to make a jump there and
+ * back (read 2026-12-18: every press on such a video 350 ms later, against the instant feel); now at once, a second
+ * press going to the chapter from where the first jumped from (pressAim: firstFrom) */
+export function pressWait(p: Presses): number {
+    return p.held ? HOLD_REST_MS : 0;
 }

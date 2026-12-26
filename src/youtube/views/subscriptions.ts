@@ -25,10 +25,10 @@
 
 import { afterFrame, h, releaseImages, restoreImages, setShown, setSrc, setText, standsBy, toggleClass, translate } from '../core/dom.js';
 import { language, tr } from '../core/i18n.js';
-import { KEY, ownPress } from '../core/keys.js';
+import { KEY, ownPress, OWN_STEP_MS, restMs } from '../core/keys.js';
 import { takesPointer, toPart } from '../core/pointer.js';
 import { View } from '../core/view.js';
-import { allVideos, keptPage, listNext, OLD_MS, pageKept, Rows, Shelf, SubChannel, Video, withinADay } from '../api/feed.js';
+import { allVideos, keptPage, keptReply, listNext, OLD_MS, pageKept, Rows, Shelf, SubChannel, Video, withinADay } from '../api/feed.js';
 import { channelKey, forgetLooks, looked, settle } from '../api/looked.js';
 import { FilterScreen } from '../api/filters.js';
 import { prefs } from '../api/prefs.js';
@@ -47,14 +47,11 @@ var REST_MS = 300;
 var READY_MS = 40;
 /** To a channel: its videos show after this rest (its list kept from before, on its way, or asked for then), longer
  * than a held key's repeats are apart (~0.12 s), so a walk along the column with the key held draws none and asks
- * for none (drawing a grid takes the TV ~0.3 s) */
+ * for none (drawing a grid takes the TV ~0.3 s); after one of quick taps (~0.19 s apart), OWN_STEP_MS, so such a
+ * walk draws and asks for none of the channels it passes either (core/keys.ts restMs) */
 var LIST_REST_MS = 150;
 /** The channels' lists kept as they were last seen, to be in sight at once when a channel is come back to */
 var KNOWN = 80;
-/** A step that is a press of its own (core/keys.ts ownPress: the key let go since, so not a held key's repeat, the first
- * of which comes well after the press) and this long after the step before: the channel's list is asked for right
- * after the frame that moves the highlight (READY_MS), so it is on its way while the focus rests */
-var OWN_STEP_MS = 250;
 /** The lists drawn stay drawn, out of sight without their pictures, to show again with nothing to build: the VIEWS
  * shown last */
 var VIEWS = 5;
@@ -75,6 +72,16 @@ var PILLS: { label: string; keep: ((v: Video) => boolean) | null }[] = [
 
 /** Where the focus is: the channels (the row at the top, or the column), the pills, the rows, or "Visit channel" */
 type Place = 'channels' | 'pills' | 'rows' | 'visit';
+
+/** A channel's list as it was last seen (KNOWN of them): its videos and handle, and the number of the kept reply they
+ * came from (keptReply) with that reply's token for more */
+interface Known {
+    key: string;
+    videos: Video[];
+    handle?: string;
+    next: string;
+    from: number;
+}
 
 export class SubscriptionsView extends FeedHost implements View {
     el: HTMLElement;
@@ -152,7 +159,7 @@ export class SubscriptionsView extends FeedHost implements View {
      * key, its view, and the channel's handle as its list gave it ('' until it came) */
     private views: { key: string; view: FeedView; handle: string }[] = [];
     /** The channels' lists as they were last seen since the app started, the one seen longest ago first */
-    private known: { key: string; rows: Rows }[] = [];
+    private known: Known[] = [];
     /** The list left last: it stands by with its pictures (the one left before it has let them go) */
     private standing: FeedView | null = null;
     /** What the column's focus moved away from is still in sight: the chosen item's videos, drawn already, take its
@@ -424,15 +431,19 @@ export class SubscriptionsView extends FeedHost implements View {
         return true;
     }
 
+    /** (a channel's list in sight too: nothing more asked for it behind a video, its next tiles once back) */
     cover(covered: boolean): void {
         this.feed.cover(covered);
-        if (covered) {
-            this.putChannels();
+        if (this.inSight && this.inSight !== this.feed) {
+            this.inSight.cover(covered);
         }
     }
 
     putFresh(): void {
         this.feed.putFresh();
+        if (this.inSight && this.inSight !== this.feed) {
+            this.inSight.putFresh();
+        }
         this.putChannels();
     }
 
@@ -526,7 +537,7 @@ export class SubscriptionsView extends FeedHost implements View {
                 case KEY.UP:
                 case KEY.DOWN:
                     if ((this.column as ChannelColumn).move(code === KEY.UP ? -1 : 1)) {
-                        this.pick();
+                        this.pick(true);
                     }
                     return true;
                 case KEY.RIGHT:
@@ -636,10 +647,13 @@ export class SubscriptionsView extends FeedHost implements View {
 
     /** The column's focus moved: the videos beside it are the focused item's. They come once the focus has rested
      * (showSoon), so a walk along the column with the key held draws nothing: what was in sight goes out of it with
-     * the key, by one style. A press of its own onto videos drawn already swaps the two with nothing empty between */
-    private pick(): void {
+     * the key, by one style. A press of its own onto videos drawn already swaps the two with nothing empty between.
+     * key: the step was a key's (not a click, not the list changing) */
+    private pick(key?: boolean): void {
         var view = this.inSight;
         var now = Date.now();
+        // (a press of its own, core/keys.ts ownPress, and OWN_STEP_MS after the step before: the channel's list asked for
+        // right after the frame that moves the highlight, READY_MS, so it is on its way while the focus rests)
         var own = ownPress() && now - this.steppedAt > OWN_STEP_MS;
         this.steppedAt = now;
         this.chosen = (this.column as ChannelColumn).channel;
@@ -660,19 +674,22 @@ export class SubscriptionsView extends FeedHost implements View {
                 setShown(this.left.el, false);
             }
         }
-        this.showSoon(own, drawn);
+        // (a key's step waits its own rest, keys.ts restMs: one of quick taps past the next one's gap; a press of its own
+        // or a held key's repeat LIST_REST_MS all the same, the press's list asked for at READY_MS meanwhile; a click or
+        // the list changing reads no key's state)
+        this.showSoon(own, drawn, key && restMs(LIST_REST_MS) || LIST_REST_MS);
     }
 
     /** Shows the chosen item's videos after a rest of the focus: right after the highlight's frame where they are
      * drawn ("All"'s; drawn: a channel's list drawn before, stepped onto by a press of its own), a channel's to be
-     * drawn a little later (LIST_REST_MS). own: the step was a press of its own, so that channel's list is asked for
-     * ahead of the rest, right after the highlight's frame */
-    private showSoon(own?: boolean, drawn?: boolean): void {
+     * drawn a little later (LIST_REST_MS; wait: the step's own rest, keys.ts restMs). own: the step was a press of its
+     * own, so that channel's list is asked for ahead of the rest, right after the highlight's frame */
+    private showSoon(own?: boolean, drawn?: boolean, wait?: number): void {
         clearTimeout(this.listTimer);
         clearTimeout(this.askTimer);
         // (held behind Settings' preview: no channel's list made or asked for)
         if (this.shown && !this.held) {
-            this.listTimer = setTimeout(this.rested, this.chosen && !drawn ? LIST_REST_MS : READY_MS) as unknown as number;
+            this.listTimer = setTimeout(this.rested, this.chosen && !drawn ? wait || LIST_REST_MS : READY_MS) as unknown as number;
             // (videos drawn already ask for themselves once they have grown old: nothing ahead of them)
             if (own && this.chosen && !drawn) {
                 this.askTimer = setTimeout(this.askAhead, READY_MS) as unknown as number;
@@ -733,7 +750,8 @@ export class SubscriptionsView extends FeedHost implements View {
             this.close(had.view);
         }
         var name = c.title;
-        var texts = { empty: tr('No videos from {1} yet.', name), noAccount: this.texts.noAccount, failed: tr('Could not load this page. Press OK to try again.') };
+        var texts = { empty: tr('No videos from {1} yet.', name), noAccount: this.texts.noAccount, failed: tr('Could not load this page. Press OK to try again.'),
+            name: 'a channel in Subscriptions, ' + c.page.browseId };
         var before = this.knownOf(c);
         var made = { key: channelKey(c), view: null as unknown as FeedView, handle: before && before.handle || '' };
         var view = made.view = new FeedView(function (renew) {
@@ -876,35 +894,50 @@ export class SubscriptionsView extends FeedHost implements View {
      * once the reply is in */
     private listOf(c: SubChannel, renew?: boolean): Promise<Rows> {
         var self = this;
-        return this.asked(c, renew).then(function (rows) {
-            var list = asList(rows, c.title);
-            self.know(c, list);
+        // (a list made again from the kept reply its known videos came from: those videos and that reply's token for
+        // more, the reply not read again: on the way back up a walk, the lists past the VIEWS drawn)
+        var had = renew ? null : this.knownEntry(c);
+        if (had && had.from && had.from === keptReply(c.page)) {
+            return Promise.resolve(listRows(had.videos.slice(), had.handle, had.next));
+        }
+        var rows = this.asked(c, renew);
+        var from = keptReply(c.page);
+        return rows.then(function (r) {
+            var list = asList(r, c.title);
+            self.know(c, list, from);
             return list;
         });
     }
 
-    /** Keeps c's list as it is now (its videos; not its token for more, which grows old), the KNOWN seen last */
-    private know(c: SubChannel, list: Rows): void {
+    /** Keeps c's list as it is now, the KNOWN seen last: its videos, and with the number of the kept reply they came
+     * from (from, keptReply) its token for more, given only while that reply is kept (the token grows old with it) */
+    private know(c: SubChannel, list: Rows, from: number): void {
         var key = channelKey(c);
         this.known = this.known.filter(function (k) { return k.key !== key; });
         if (list.shelves.length) {
-            this.known.push({ key: key, rows: listRows(list.shelves[0].videos.slice(), list.handle) });
+            var shelf = list.shelves[0];
+            this.known.push({ key: key, videos: shelf.videos.slice(), handle: list.handle, next: shelf.next || '', from: from });
             if (this.known.length > KNOWN) {
                 this.known.shift();
             }
         }
     }
 
-    /** c's list as it was last seen (a copy to draw; null: not seen since the app started) */
-    private knownOf(c: SubChannel): Rows | null {
+    /** c's entry in KNOWN (null: not seen since the app started) */
+    private knownEntry(c: SubChannel): Known | null {
         var key = channelKey(c);
         for (var i = 0; i < this.known.length; i++) {
             if (this.known[i].key === key) {
-                var rows = this.known[i].rows;
-                return listRows(rows.shelves[0].videos.slice(), rows.handle);
+                return this.known[i];
             }
         }
         return null;
+    }
+
+    /** c's list as it was last seen (a copy to draw; null: not seen since the app started) */
+    private knownOf(c: SubChannel): Rows | null {
+        var had = this.knownEntry(c);
+        return had ? listRows(had.videos.slice(), had.handle) : null;
     }
 
     /** c's list in Subscriptions as YouTube has it, kept or on its way or asked for now (the first to ask tells

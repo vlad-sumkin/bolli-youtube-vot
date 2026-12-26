@@ -122,6 +122,8 @@ export function playerLine(decoder: string | null): string {
 export interface StatsOf {
     id: string;
     video: Format | null;
+    /** The one of the picture at the playhead (null: not known, as the element says) */
+    shown?: Format | null;
     audio: Format | null;
     /** The video's best available format */
     best: Format | null;
@@ -241,7 +243,7 @@ export class StatsBox {
         var lines = [
             'Video ID: ' + s.id + ' (' + (s.drm ? 'signed in, copy-protected' : s.sabr ? 'signed in, SABR' : 'as a guest') + ')',
             'App UI / Frames: ' + window.innerWidth + 'x' + window.innerHeight + ' / ' + (n[0] - this.dropped) + ' dropped of ' + (n[1] - this.decoded),
-            'Current / Optimal Res: ' + v.videoWidth + 'x' + v.videoHeight + ' (' + resName(s.video) + ') / ' + resName(s.best),
+            'Current / Optimal Res: ' + (s.shown ? s.shown.width + 'x' + s.shown.height : v.videoWidth + 'x' + v.videoHeight) + ' (' + resName(s.shown || s.video) + ') / ' + resName(s.best),
             'Codecs: ' + codecName(s.video) + ' / ' + codecName(s.audio),
             rangeLine(s.video, this.tv, screenRangesName()),
             'Bitrate: ' + kbps(s.video) + ' kbps / ' + kbps(s.audio) + ' kbps',

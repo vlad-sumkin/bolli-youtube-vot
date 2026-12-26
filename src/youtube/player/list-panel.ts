@@ -127,6 +127,7 @@ export class ListPanel {
         clearTimeout(this.restTimer);
         clearTimeout(this.titlesTimer);
         this.unlisten();
+        this.tiles.stop();
         this.list = null;
         if (this.beside) {
             this.act.room(0);
@@ -244,6 +245,7 @@ export class ListPanel {
             return;
         }
         var was = this.items;
+        this.tiles.stop();
         this.tiles = new VideoTiles();
         this.items = this.tiles.items(this.list.videos);
         var strip = this.mode === 'strip';

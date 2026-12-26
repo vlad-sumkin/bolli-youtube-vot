@@ -12,7 +12,7 @@ var LOG_MAX = 150;
  * (android/native.ts): failures the app works around, told of here alone (warned) */
 export var NATIVE_FAILED = 'native failed';
 export var NATIVE_OFF = 'native off';
-/** An append a buffer refused other than by being full (engine.ts appendRefused): the engine's failure, 'media' */
+/** An append a buffer refused other than by being full (engine.ts fullBy): the engine's failure, 'media' */
 export var APPEND_REFUSED = 'append refused';
 
 /** An entry as it happened: when (ms), what, its details */

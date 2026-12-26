@@ -7,7 +7,7 @@
 // that has lasted YOUTUBE_GIVE_UP_MS (it then gives up).
 
 /** A start's ways tried after its engine failed: when its streams were last fetched anew (expired URLs, a playback that
- * keeps stalling; 0: not yet; again only own-player.ts's RENEW_AGAIN_MS later, or after the line was lost: renewal),
+ * keeps stalling; 0: not yet; again only RENEW_AGAIN_MS later, or after the line was lost: renewal),
  * when new URLs in place were tried since it (0: not since), how many tries a lost line alone bought and when one last
  * did (0: never), how many tries anew it has had since its picture last played on a good while (retryWait; the player
  * counts anew then) and since when YouTube alone has been failing it on a line that answers (noted; 0: it is not),
@@ -24,6 +24,8 @@ export interface Tries {
     retries: number;
     youtubeAt: number;
     renewing: boolean;
+    /** When a refusal was last left to the engine's hold on the buffer (holds; 0: never) */
+    heldAt: number;
     switched: boolean;
     kinds: { [kind: string]: boolean };
     unstarted: { [kind: string]: boolean };
@@ -47,18 +49,32 @@ export interface Tries {
     handedOver: boolean;
     /** The decoder or the pipeline failed in it ('media'): its pipeline is not handed over (handsOverInPlace) */
     mediaFailed: boolean;
+    /** A guest's live stream's media was refused in it (own-player.ts: api/streams.ts guestLivePlayed) */
+    liveRefused: boolean;
+    /** Its picture moved as a live stream's (own-player.ts liveEnded: a start anew that finds nothing of it is its end) */
+    livePlayed: boolean;
+    /** When a live stream's stand that outlasted its asks was last handed to the ladder in it (ms; 0: never): another
+     * within RENEW_AGAIN_MS, the start it brought not having played a good while first, gives up (liveStep: not tries
+     * without end, the steady reset of its retries notwithstanding, a live picture counting as moving while its head
+     * stands) */
+    standsHandedAt: number;
     /** It is the player's own try once more before giving up for the decoder on webOS 1-2 (own-player.ts againSoon):
      * none again until the picture has played on a good while */
     again: boolean;
+    /** Fresh pipelines taken on webOS 1-2 for a piece after the stream was told to end (own-player.ts shutAnew) */
+    shuts: number;
 }
 
 export function noTries(): Tries {
-    return { renewedAt: 0, inPlaceAt: 0, lostRenewals: 0, lostTriedAt: 0, retries: 0, youtubeAt: 0, quickAgain: false, refusedAt: -1, refusedUrls: 0, jumped: false, from: -1, handedOver: false, mediaFailed: false, again: false, renewing: false, switched: false, kinds: {}, unstarted: {}, roomAt: -1, roomTried: false, roomPlayed: 0 };
+    return { heldAt: 0, renewedAt: 0, inPlaceAt: 0, lostRenewals: 0, lostTriedAt: 0, retries: 0, youtubeAt: 0, quickAgain: false, refusedAt: -1, refusedUrls: 0, jumped: false, from: -1, handedOver: false, mediaFailed: false, liveRefused: false, livePlayed: false, standsHandedAt: 0, again: false, shuts: 0, renewing: false, switched: false, kinds: {}, unstarted: {}, roomAt: -1, roomTried: false, roomPlayed: 0 };
 }
 
 /** Tries a start may take for a lost line alone (within againMs of the last renewal): beyond them a line that keeps
  * dropping gets its tries anew (retryWait) */
 export var LOST_RENEWALS = 3;
+/** Streams are fetched anew (expired URLs, a playback that keeps stalling) again only this long after the last time
+ * (sooner, that is not what helps), or after the line was lost since (renewal) */
+export var RENEW_AGAIN_MS = 10 * 60 * 1000;
 
 /** What a failure may do about its streams (renewal) */
 export interface Renewal {
@@ -130,12 +146,33 @@ export function lineText(l: Line): string {
 
 export var JUST_LOST_MS = 60000;
 var ANSWERED_MS = 10000;
+/** A request from a drop failing within this long (ms) after the player went on with the video is left to that go-on */
+export var WENT_ON_MS = 3000;
 
 /** The line at now: down or not (networks.ts lineDown, or the TV offline), when it was last lost and when something
  * last answered (ms; 0: never), and whether the probe just got no answer (silent) */
 export function lineAt(now: number, down: boolean, lostAt: number, answeredAt: number, silent: boolean): Line {
     var answered = !down && answeredAt > 0 && answeredAt >= lostAt && now - answeredAt <= ANSWERED_MS;
     return { down: down, justLost: lostAt > 0 && now - lostAt <= JUST_LOST_MS, answers: answered ? true : silent ? false : null };
+}
+
+/** What requests failing ('network') lead to once the line was asked (lineStep): going on by the engine there is
+ * (own-player.ts goOnForLine), leaving it to a go-on just made, the ladder, or standing for the line */
+export type LineStep = 'goOn' | 'leftToGoOn' | 'ladder' | 'stand';
+
+/** Requests failing, the line asked (answers: the probe's answer) at now. No answer: a drop, and the engine is kept to
+ * go on where the picture stands once the line is back (a start anew would black the picture, and a live one land
+ * before where it stood). It answers, lost within JUST_LOST_MS (lostAt; 0: never): a request from a drop just past,
+ * failing late, goes on by the engine it has, not a start anew (black; on the TV 2026-11-15 a flaky line's drops, and
+ * a video's jump, were undone so); one within WENT_ON_MS of a go-on (wentOnAt) is left to it. Else the ladder */
+export function lineStep(answers: boolean, now: number, lostAt: number, wentOnAt: number): LineStep {
+    if (!answers) {
+        return 'stand';
+    }
+    if (now - lostAt < JUST_LOST_MS) {
+        return now - wentOnAt < WENT_ON_MS ? 'leftToGoOn' : 'goOn';
+    }
+    return 'ladder';
 }
 
 /** Failures that come without an answer, or tell nothing of who failed: requests that fail or hang ('network'), a
@@ -241,10 +278,20 @@ export interface Failing {
     /** The guest's media refused where this TV's line is known to be refused (api/streams.ts guestCutAt), on a line
      * that answers: new URLs would be refused there alike */
     cut?: boolean;
+    /** The engine asks a refused address again by itself (SABR's, after its timed hold: sabr-engine.ts
+     * EXPIRED_WAIT_MS), with at least HOLD_AHEAD_S buffered ahead: the picture plays on until it does */
+    holds?: boolean;
 }
 
+/** Buffered ahead (s) for a refusal soon after a renewal to be asked again by the engine itself before the ladder
+ * steps down: the engine's hold (5 s) and its request, with the step down's own start still ahead of a stall */
+export var HOLD_AHEAD_S = 10;
+/** A hold is told in the play log after this long without one (ms): not at each 5 s refusal while it lasts */
+export var HOLD_TOLD_MS = 30000;
+
 /** The fallback ladder for a failure (why): expired URLs are renewed in place, once, else from the same position via
- * the method that played, as is a playback that keeps stalling ('stalled': new streams, a new engine) and a picture
+ * the method that played (refused again before another renewal is due, an engine that asks again by itself with the
+ * buffer playing on is left to (holds)), as is a playback that keeps stalling ('stalled': new streams, a new engine) and a picture
  * frozen with media buffered ('frozen'), again only RENEW_AGAIN_MS after the last or after a lost line (renewal); the
  * network giving no answer after a lost line is renewed the same way (the other method has no line either; the new
  * start waits for it).
@@ -283,6 +330,12 @@ export function nextStep(why: string, f: Failing): Step {
     var renew = (expired || why === 'stalled' || why === 'frozen') && f.renewDue || why === 'network' && f.lostDue;
     if (renew) {
         return expired && f.inPlace ? 'renewInPlace' : 'renew';
+    }
+    // (refused again soon after a renewal, the buffer playing on: asked again by the engine while it lasts, as
+    // YouTube's web player under 403 for 25 s asked the same address again and played on from its buffer, the big
+    // run's F1; the other way only once it runs low)
+    if (expired && f.holds) {
+        return 'wait';
     }
     if (of === 'cannot play') {
         return REFUSED.indexOf(why) < 0 && f.codec ? 'codec' : f.switchable ? 'switch' : 'giveUp';
@@ -351,4 +404,73 @@ export function handsOverInPlace(c: HandoverCase): boolean {
 export function refusedPastPoint(c: HandoverCase): boolean {
     var again = c.firstAt >= 0 && c.renewed && Math.abs(c.refusedAt - c.firstAt) <= REFUSED_SAME_S;
     return c.guestDash && c.why === 'expired' && c.refusedAt >= 0 && (again || c.knownCut) && c.answers;
+}
+
+/** A live stream that gets no further at its head: YouTube is asked whether it has ended no sooner than this after
+ * the last ask (ms), and at most this often until the stream has played on OVER_PLAYED_S past the last ask (still
+ * standing after them: the ladder's, as a stall, at the same pace: liveStep) */
+export var OVER_AGAIN_MS = 10000;
+export var OVER_ASKS = 8;
+/** A live stream played this far past where it stood at the last ask (s, the element's time: no buffer holds this much
+ * of a live stream) stands anew with its own asks and doubt */
+export var OVER_PLAYED_S = 60;
+
+/** What a live stream's failure, or its head standing, leads to before the ladder: YouTube asked whether the stream
+ * has ended (own-player.ts liveOver), waiting on, the stand handed to the ladder as a stall, giving up; or the ladder
+ * as for any failure */
+export type LiveStep = 'ladder' | 'ask' | 'wait' | 'stall' | 'giveUp';
+
+/** The player as a live stream fails or stands, for liveStep */
+export interface LiveFacts {
+    /** A live stream plays, not ended */
+    live: boolean;
+    /** YouTube was just asked, for this failure */
+    asked: boolean;
+    /** YouTube's asks since the stream last stood anew (own-player.ts overAsks), whether one is on its way, and when
+     * the last went (ms) */
+    asks: number;
+    asking: boolean;
+    askedAt: number;
+    /** The last ask was of another engine than the one playing (a start anew since) */
+    otherEngine: boolean;
+    /** Played since the last ask (s, the element's time; 0 where the asks are none or another engine's) */
+    played: number;
+    /** The line is down (networks.ts lineDown, not the TV's offline) */
+    lineDown: boolean;
+    /** Every track has fetched all there is, up to the head */
+    atHead: boolean;
+    /** When a stand that outlasted its asks was last handed to the ladder in this start (Tries.standsHandedAt; 0:
+     * never), when the picture last moved, and when this stand's first ask went (ms) */
+    handedAt: number;
+    movedAt: number;
+    since: number;
+}
+
+/** A live stream's failure (why) or its head standing ('stands') at now. Played on a good while past the last ask, or
+ * started anew since by the ladder (whose starts anew are counted by it), a stand is one of its own, its asks and doubt
+ * from none (anew: the player's to set before it takes the step). The head standing, a failure at it, or
+ * requests failing on a line that answers: YouTube is asked whether it ended (the account's live stream that ended
+ * tells it so, its pieces no longer coming while its server names later ones, the TV 2026-12-17), one ask at a time,
+ * OVER_ASKS of them OVER_AGAIN_MS apart; not where it was just asked, nor while the line is down (no answer could
+ * come: the ask would only hold a connection to YouTube that the line's return needs; on the TV 2026-11-15 one each
+ * 15 s all through a drop). The head standing otherwise: waited on, unless its asks are used up with YouTube still
+ * saying it is live, or not answering: then a stall for the ladder, no sooner than OVER_AGAIN_MS after the last ask
+ * (its streams renewed or started anew at the head; a start that finds nothing of it is its end); standing so again
+ * within RENEW_AGAIN_MS of that, its new start not having played OVER_PLAYED_S before this stand's first ask, given
+ * up (OK tries again). Before, nothing was asked again and a stream that ended later stood for good; the ladder alone
+ * would try without end, a live picture counting as moving. Any other failure: the ladder */
+export function liveStep(why: string, f: LiveFacts, now: number): { step: LiveStep; anew: boolean } {
+    var anew = f.live && !!f.asks && (f.otherEngine || f.played >= OVER_PLAYED_S);
+    var asks = anew ? 0 : f.asks;
+    var step: LiveStep = 'ladder';
+    if (f.live && !f.asked && !f.lineDown && (why === 'stands' || why === 'network' || f.atHead) && (f.asking || asks < OVER_ASKS && now - f.askedAt >= OVER_AGAIN_MS)) {
+        step = 'ask';
+    } else if (why === 'stands') {
+        step = 'wait';
+        if (f.live && !f.asking && asks >= OVER_ASKS && now - f.askedAt >= OVER_AGAIN_MS) {
+            var twice = f.handedAt > 0 && now - f.handedAt < RENEW_AGAIN_MS && !(f.movedAt > f.handedAt && f.since - f.movedAt >= OVER_PLAYED_S * 1000);
+            step = twice ? 'giveUp' : 'stall';
+        }
+    }
+    return { step: step, anew: anew };
 }

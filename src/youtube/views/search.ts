@@ -843,14 +843,15 @@ export class SearchView implements View {
     /** In the results the keyboard scrolls away under the field and the focused row lands under it */
     private place(): void {
         var inRows = this.at === 'rows';
+        // (read before the class below changes anything)
+        if (inRows && !this.rowsTop) {
+            this.rowsTop = this.stack.el.offsetTop;
+        }
         // (Else the keyboard's last line shows between the field and the rows)
         toggleClass(this.content, 'by-search--rows', inRows);
         if (!inRows) {
             translate(this.content, 0, 0);
             return;
-        }
-        if (!this.rowsTop) {
-            this.rowsTop = this.stack.el.offsetTop;
         }
         translate(this.content, 0, metrics().searchRowsTop - this.bigUp - this.rowsTop - this.stack.top);
     }

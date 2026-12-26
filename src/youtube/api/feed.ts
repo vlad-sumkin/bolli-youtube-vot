@@ -80,6 +80,9 @@ export interface Video {
      * Repeat) */
     list?: string[];
     repeat?: boolean;
+    /** A Mix tile's list (its id, "RD…"): played, the mix's songs are its queue, each song's details asked with the
+     * list and bringing the twenty from it (player/list-queue.ts mixQueue) */
+    mix?: string;
     /** Played from a playlist's page: the playlist (the player shows it: player/list-panel.ts, the watch page's row) */
     playlist?: PlaylistInfo;
     /** A YouTube Movies film (to buy or rent, or bought): only YouTube's own player plays it */
@@ -288,6 +291,11 @@ export function keptPage(p: Page, renew?: boolean): Promise<Rows> {
         keeper.drop(pageKey(p));
     }
     return keeper.getJson(pageKey(p), function () { return pageJson(p); });
+}
+
+/** Page p's kept reply's number (the same while that reply is kept; 0: none), marked as used now (Keeper.touch) */
+export function keptReply(p: Page): number {
+    return keepable(p) ? keeperOf(p).touch(pageKey(p)) : 0;
 }
 
 /** Whether page p's reply is kept or on its way (asking for it now is no request) */
@@ -791,6 +799,18 @@ function shelfTitle(shelf: any): string {
 }
 
 /** A page a command opens (null: it opens none) */
+/** A channel's handle in YouTube's address for its page ("/@name"; '' none or another kind; one malformed as it is) */
+export function handleOf(url: any): string {
+    if (typeof url !== 'string' || !/^\/@/.test(url)) {
+        return '';
+    }
+    try {
+        return decodeURIComponent(url.slice(1));
+    } catch (e) {
+        return url.slice(1);
+    }
+}
+
 export function pageOf(command: any): Page | null {
     var browse = get(command, 'browseEndpoint');
     return browse && browse.browseId ? (browse.params ? { browseId: browse.browseId, params: browse.params } : { browseId: browse.browseId }) : null;
@@ -1196,6 +1216,10 @@ function fromLockup(lockup: any): Video | null {
         found.length = 'Mix';
         found.labelIcon = 'mix';
         found.stack = STACK;
+        // (its list, which the tile played as its first song alone: issue #25, bug 7)
+        if (typeof watch.playlistId === 'string' && watch.playlistId) {
+            found.mix = watch.playlistId;
+        }
         // The mix's own picture, not its first video's
         found.image = picture(get(thumb, 'image'));
     }
@@ -1215,7 +1239,9 @@ var WITHIN_A_DAY = /\d\s*(second|segund|sekund|minut|minuu|hour|hora|heure|stund
  * "əvvəl" besides CLDR's "öncə"), their common parts grouped where that keeps them exact. One language's alone is made
  * into a regular expression, once it is asked for. Chinese (2026-12-09) the same way: hours and minutes as YouTube's
  * answers in each have them (7小时前, 35分钟前; 5 小時前, 34 分鐘前), seconds as CLDR (30秒钟前, 30 秒前); Hong Kong
- * counts its days in 日, not 天 */
+ * counts its days in 日, not 天. Hebrew, Urdu, Arabic, Persian, Hindi, Bengali and Thai (2026-12-16) the same way, in
+ * Western digits as YouTube writes them; Arabic and Hebrew say one and two without a digit (قبل ساعة واحدة, قبل
+ * ساعتين; לפני שעה (1), לפני שעתיים (2)) */
 var AGES: { [code: string]: string } = {
     ro: 'acum\\s*\\d+\\s*(?:secundă|secunde|de\\s+secunde|minut|minute|de\\s+minute|oră|ore|de\\s+ore)',
     af: '\\d+\\s*(?:sekonde\\s+gelede|sekondes\\s+gelede|minuut\\s+gelede|minute\\s+gelede|uur\\s+gelede)',
@@ -1257,7 +1283,14 @@ var AGES: { [code: string]: string } = {
     el: 'πριν\\s+από\\s*\\d+\\s*(?:δευτερόλεπτο|δευτερόλεπτα|λεπτό|λεπτά|ώρα|ώρες)',
     'zh-CN': '\\d+\\s*(?:秒钟?|分钟|小时)前',
     'zh-TW': '\\d+\\s*(?:秒|分鐘|小時)前',
-    'zh-HK': '\\d+\\s*(?:秒|分鐘|小時)前'
+    'zh-HK': '\\d+\\s*(?:秒|分鐘|小時)前',
+    iw: 'לפני\\s*(?:\\d+\\s*(?:שניות|דקות|שעות)|שנייה|שתי\\s+שניות|דקה|שעה|שעתיים)',
+    ur: '\\d+\\s*(?:سیکنڈ|منٹ|گھنٹہ|گھنٹے)\\s+پہلے',
+    ar: 'قبل\\s*(?:\\d+\\s*(?:ثوان|ثانية|دقائق|دقيقة|ساعات|ساعة)|ثانية\\s+واحدة|ثانيتين|دقيقة\\s+واحدة|دقيقتين|ساعة\\s+واحدة|ساعتين)',
+    fa: '\\d+\\s*(?:ثانیه|دقیقه|ساعت)\\s+پیش',
+    hi: '\\d+\\s*(?:सेकंड|मिनट|घंटे|घंटा)\\s+पहले',
+    bn: '\\d+\\s*(?:সেকেন্ড|মিনিট|ঘণ্টা)\\s+(?:আগে|পূর্বে)',
+    th: '\\d+\\s*(?:วินาที|นาที|ชั่วโมง)ที่ผ่านมา'
 };
 var ages: { [code: string]: RegExp } = {};
 

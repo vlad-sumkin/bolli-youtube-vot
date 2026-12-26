@@ -315,18 +315,19 @@ export class SidePanel {
             to = this.step(to, 1);
         }
         var line = this.lines[to];
-        // (its rows made first, before anything here changes: above reads the layout as it is drawn)
+        // (its rows made first, and its place read, before anything here changes: above reads the layout as it is drawn)
+        var top = 0;
         if (line) {
             this.fill(to);
+            top = this.rows[to].offsetTop;
         }
         if (this.rows[this.focused]) {
             toggleClass(this.rows[this.focused], 'by-line--focused', false);
         }
         this.focused = to;
         if (line) {
-            var el = this.rows[to];
-            toggleClass(el, 'by-line--focused', true);
-            translate(this.list, 0, -Math.max(0, el.offsetTop - ROOM));
+            toggleClass(this.rows[to], 'by-line--focused', true);
+            translate(this.list, 0, -Math.max(0, top - ROOM));
             if (line.focus) {
                 line.focus();
             }

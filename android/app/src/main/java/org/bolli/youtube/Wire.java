@@ -8,10 +8,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-/** YouTube's SABR protocol as bytes, as the page's own codec has it (src/youtube/api/sabr.ts, which this follows field
- * for field: tests/youtube-android-native.test.mjs holds the two together): the request (protocol buffers), and the
- * answer's parts (UMP: each a type and a size in UMP's numbers, then its bytes). Plain Java, nothing of Android's or
- * the player's: a test compiles it alone. */
+/** YouTube's SABR protocol as bytes, as the page's own codec has it (src/youtube/api/sabr.ts): the request (protocol
+ * buffers), and the answer's parts (UMP: each a type and a size in UMP's numbers, then its bytes). The request follows
+ * the page's field for field (tests/youtube-android-sabr-fields.test.mjs), the next request's policy is read as the
+ * page reads it, and tests/youtube-android-native.test.mjs holds the two together byte for byte. Plain Java, nothing
+ * of Android's or the player's: a test compiles it alone. */
 final class Wire {
     /** Part types (the page's names) */
     static final int MEDIA_HEADER = 20;
@@ -87,6 +88,13 @@ final class Wire {
         Id video;
         Id audio;
         int height;
+        /** The rate it plays at (1: normal, not written); how long the player has been at this video, and since its
+         * last jump (ms); the speed its video answers came at (bytes/s; 0: none measured yet, not written). The
+         * server's read-ahead grows with the times: about 15 s while they are 0 (the page's) */
+        float rate = 1;
+        long elapsedMs;
+        long sinceSeekMs;
+        long bandwidth;
         String audioTrack = "";
         boolean drc;
         final List<Id> initialized = new ArrayList<>();
@@ -125,6 +133,16 @@ final class Wire {
             return this;
         }
 
+        /** A float (wire type 5: four bytes, little-endian) */
+        Writer float32(int field, float n) {
+            number(field * 8L + 5);
+            int bits = Float.floatToIntBits(n);
+            for (int i = 0; i < 4; i++) {
+                out.write(bits >>> (8 * i) & 0xff);
+            }
+            return this;
+        }
+
         Writer string(int field, String s) {
             return data(field, s.getBytes(StandardCharsets.UTF_8));
         }
@@ -153,8 +171,18 @@ final class Wire {
 
     /** The request's body */
     static byte[] request(Ask ask) {
-        Writer abr = new Writer().varint(16, ask.height).varint(21, ask.height).varint(28, Math.max(0, ask.playerMs)).varint(29, 0)
-                .varint(34, 2).varint(36, 0).varint(39, 0).varint(40, ask.tracks).varint(46, ask.drc ? 1 : 0).varint(71, 1).varint(85, 0);
+        // (as the page's: 23 bandwidth_estimate, 29 time_since_last_seek, 35 playback_rate, 36 elapsed_wall_time_ms,
+        // 39 time_since_last_action_ms, LuanRT/googlevideo's client_abr_state.proto)
+        long sinceSeek = Math.max(0, ask.sinceSeekMs);
+        Writer abr = new Writer().varint(16, ask.height).varint(21, ask.height);
+        if (ask.bandwidth > 0) {
+            abr.varint(23, ask.bandwidth);
+        }
+        abr.varint(28, Math.max(0, ask.playerMs)).varint(29, sinceSeek).varint(34, 2);
+        if (ask.rate != 0 && ask.rate != 1) {
+            abr.float32(35, ask.rate);
+        }
+        abr.varint(36, Math.max(0, ask.elapsedMs)).varint(39, sinceSeek).varint(40, ask.tracks).varint(46, ask.drc ? 1 : 0).varint(71, 1).varint(85, 0);
         if (!ask.audioTrack.isEmpty()) {
             abr.string(69, ask.audioTrack);
         }
@@ -328,15 +356,17 @@ final class Wire {
         }
     }
 
-    /** The next request's policy: how long to wait before it (ms), and the cookie to send back (null: the last one
-     * still) */
+    /** The next request's policy: how long to wait before it (ms), how far ahead of the playhead the server means to
+     * send the video (ms; 0: not told), and the cookie to send back (null: the last one still) */
     static final class Policy {
         final long backoffMs;
+        final long readaheadMs;
         final byte[] cookie;
 
         Policy(byte[] part) {
             Fields f = new Fields(part);
             backoffMs = f.num(4);
+            readaheadMs = f.num(2);
             cookie = f.bytes(7);
         }
     }
@@ -374,11 +404,21 @@ final class Wire {
     static final class Live {
         final int head;
         final long headMs;
+        /** Where what the server serves of the stream starts and where a player's time in it ends (its seekable
+         * window's start and end, ms; -1: not told) */
+        final double fromMs;
+        final double toMs;
 
         Live(byte[] part) {
             Fields f = new Fields(part);
             head = (int) f.num(3);
             headMs = f.num(4);
+            // (min_seekable_time's ticks at its timescale: a stream with no rewind serves from two segments behind
+            // the head on, whatever its formats' window says; the page's api/sabr.ts)
+            long scale = f.num(13);
+            fromMs = scale > 0 ? f.num(12) * 1000.0 / scale : -1;
+            long toScale = f.num(15);
+            toMs = toScale > 0 ? f.num(14) * 1000.0 / toScale : -1;
         }
     }
 

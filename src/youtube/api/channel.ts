@@ -10,12 +10,13 @@
 import { language } from '../core/i18n.js';
 import { noteAvatar } from './avatars.js';
 import { prefs } from './prefs.js';
-import { all, browseText, Ended, first, get, lineText, liveNamed, Page, pageKey, paramBytes, picture, rowsOf, Rows, text, Video } from './feed.js';
+import { all, browseText, Ended, first, get, lineText, liveNamed, MenuItem, Page, pageKey, paramBytes, picture, rowsOf, Rows, text, Video } from './feed.js';
 import { Keeper } from './kept-pages.js';
+import { channelIn, tileMenu } from './menu.js';
 import { hash, VERSION } from './kept-rows.js';
 import { offThread, offThreadJson } from './off-thread.js';
 import { pagesForgotten, storedPage, storePage } from './page-store.js';
-import { Subscribe, subscribeOf } from './watch.js';
+import { Subscribe, subscribeOf, watchInfo, WatchInfo } from './watch.js';
 import { account, NO_TOKEN } from './youtube.js';
 
 /** Avatar size requested in the image URL */
@@ -85,6 +86,35 @@ export function keptChannel(p: Page, how?: Wanted, unseen?: boolean): Promise<Ch
 /** A channel page taken while unseen (keptChannel) shows now: it counts as opened */
 export function channelOpened(p: Page): void {
     opened(pageKey(p));
+}
+
+/** A channel's handle where its page's header names it first ("@BlenderOfficial • 1.25M subscribers"): '' none */
+export function handleIn(line: string): string {
+    var m = /^(@[^\s•]+)/.exec(line || '');
+    return m ? m[1] : '';
+}
+
+/** The id and handle of the channel a video tile shows (name: the one marked), for AiSList's report (api/aislist.ts
+ * reportAi; '' each not found): its menu's (menu.ts channelIn: the items kept since the menu showed); where the menu
+ * names no handle (the TV's menus name the channel's id alone, seen 2026-12-19), its video's details' (watchInfo:
+ * kept, else asked, ~0.2 MB: the owner's handle), taken where they are of the channel the menu names; the handle,
+ * where neither holds it, from the channel's page (kept, else asked, ~1 MB: keptChannel, not counted as opened). The
+ * ways to each are given only by tests */
+export function channelHandle(video: Video, name: string, menu?: (v: Video) => Promise<MenuItem[]>, details?: (id: string) => Promise<WatchInfo>,
+    page?: (p: Page) => Promise<Channel>): Promise<{ id: string; handle: string }> {
+    return (menu || tileMenu)(video).then(function (items) {
+        var c = channelIn(items, name);
+        return c.handle ? c : (details || watchInfo)(video.id).then(function (info) {
+            var p = info && info.channelPage;
+            var id = p && isChannel(p) ? p.browseId : '';
+            // (a video of two channels: the details' owner only where it is the one the menu names)
+            return { id: c.id || id, handle: info && (!c.id || id === c.id) ? info.channelHandle || '' : '' };
+        }, function () { return c; });
+    }).then(function (c) {
+        return c.handle || !c.id ? c : (page || function (p: Page) { return keptChannel(p, undefined, true); })({ browseId: c.id }).then(function (ch) {
+            return { id: c.id, handle: handleIn(ch.subtitle) };
+        });
+    });
 }
 
 /** Loads a prefetched channel's banner into the browser's cache (made on first use) */

@@ -25,13 +25,13 @@ import { holding, takesPointer } from '../core/pointer.js';
 import { android, foundOnNetwork } from '../core/platform.js';
 import { cardsShown, hasHomeCards } from '../api/home-cards.js';
 import { hasHomeRows, removeRow, rowChanges, rowsShown } from '../api/home-rows.js';
-import { nativeHook } from '../player/engine.js';
+import { nativeHook, SABR_AHEAD_MB } from '../player/engine.js';
 import { lineDown } from '../player/networks.js';
 import { keysState } from '../player/keys.js';
 import { noted } from '../core/problems.js';
 import { storageRefused } from '../core/store.js';
 import { dayMonth, localClock } from '../core/time.js';
-import { aiDue, hiddenTotal, listMeta } from '../api/aislist.js';
+import { aiDue, hiddenTotal, listMeta, reportName } from '../api/aislist.js';
 import { shortCount } from '../api/dislikes.js';
 import { View } from '../core/view.js';
 import { AccountGroup, AccountSetting, historySettings } from '../api/account-settings.js';
@@ -40,7 +40,7 @@ import { FilterScreen } from '../api/filters.js';
 import { ALWAYS, audioLanguages, languageName, offeredLanguages } from '../api/languages.js';
 import { channelChanges, ChannelCaptions, channelList, forgetChannels, setChannel } from '../api/channel-captions.js';
 import { forgetSpeeds, keptCount, KeptSpeed, keptSpeeds, setKeptSpeed, speedChanges, speedName, SPEEDS, SpeedsOf } from '../api/speeds.js';
-import { CAPTION_SIZES, Choice, CLOCK_STYLES, Choices, ChoiceSetting, HIGHEST, HomeRow, MARGINS, prefDefault, prefs, Prefs, setNames, setPref, Value, VOLUMES } from '../api/prefs.js';
+import { AI_NAME, CAPTION_SIZES, Choice, CLOCK_STYLES, Choices, ChoiceSetting, HIGHEST, HomeRow, MARGINS, prefDefault, prefs, Prefs, READ_AHEADS, setNames, setPref, Value, VOLUMES } from '../api/prefs.js';
 import { keyName, shortcutOf, shortcuts } from '../api/shortcuts.js';
 import { PARTS } from '../api/sponsorblock.js';
 import { codecPlays, codecUntried, hdrBlocked, hdrState, routeState, soundName, soundPlays, SOUNDS } from '../api/streams.js';
@@ -64,7 +64,7 @@ import { NOT_PICTURE, TOO_BIG, TOO_LARGE, TOO_LARGE_BY_ADDRESS } from '../ui/pic
 import { PROBLEM, toast } from '../ui/toast.js';
 import { screenOff } from '../ui/screen-off.js';
 import { LOADING_SIGNS } from '../ui/signs.js';
-import { allLooks, applyLookSoon, applyTheme, customLook, keepCustom, lookApplied, lookOf, lookPart, lookParts, matchingLook, MINE, SAVED,
+import { allLooks, applyLookSoon, applySlides, applyTheme, customLook, keepCustom, lookApplied, lookOf, lookPart, lookParts, matchingLook, MINE, SAVED,
     savedLooks, setLook, setLookPart, subsLayout, themes, TOPICS, tryLook, tryWholeLook } from '../ui/theme.js';
 import { ColourMode, ColourPage } from './colour-page.js';
 import { IconPage } from './icon-page.js';
@@ -153,6 +153,8 @@ var CODE_REST_MS = 300;
 var CODE_MS = 5 * 60000;
 /** The longest name a saved theme takes */
 var THEME_NAME_MAX = 30;
+/** A name for AiSList's reports at most (typed on the text page) */
+var REPORT_NAME_MAX = 40;
 /** A keyword's length at most (typed on the text page) */
 var KEYWORD_MAX = 40;
 /** Margin keeping the focused choice inside the right side's view */
@@ -776,8 +778,9 @@ function aiChoices(): Choice[] {
 }
 
 /** Settings › Add-ons › AiSList (api/aislist.ts): its two lists and YouTube's label, Subscriptions, the viewer's own
- * AI channels and those always shown, and what the list is (its lines read-only: choices not to be chosen) */
-function aislist(): Setting[] {
+ * AI channels and those always shown, whether its marks are reported to AiSList and the name they are reported under
+ * (typed on the text page: type), and what the list is (its lines read-only: choices not to be chosen) */
+function aislist(type: (title: string, taken: (text: string) => void, start?: string) => void): Setting[] {
     var picture = 'aislist.png';
     var line = function (name: string, note: string): Choice { return { value: name, name: name, note: note, off: true }; };
     return [
@@ -795,6 +798,18 @@ function aislist(): Setting[] {
         namesList({ label: tr('Always shown'), summary: tr('Channels never hidden nor marked by these settings, whatever AiSList says. Hold OK on a marked video to add its channel.'),
             picture: picture, name: 'aiNever', note: tr('OK lets these settings hide or mark it again'), none: tr('No channels always shown'),
             noneNote: tr('hold OK on a marked video: Always show videos from its channel') }),
+        // (on unless the viewer wants a list of their own alone: api/aislist.ts reportAi)
+        pref(tr('Send to AiSList'), tr('Whether a channel you mark as an AI channel is sent to AiSList\'s reviewers too'), picture, 'aiReport',
+            onOff(tr('sent for review, under Name for reports'), tr('nothing is sent: they are your own AI channels only'))),
+        // (one button showing the name reports go under, OK types another, the one typed before to begin with; blank:
+        // prefs.ts AI_NAME again. With Send to AiSList off it says so: nothing goes under the name)
+        pick(tr('Name for reports'), tr('Your marks go to AiSList as {1}, a name that is no one\'s, unless you type your own', AI_NAME), picture, function () {
+            return [{ value: 0, name: reportName(), note: prefs().aiReport ? tr('press OK to type another') : tr('Send to AiSList') + ': ' + tr('Off') }];
+        }, function () { return 0; }, function () {
+            type(tr('Name for reports'), function (typed) {
+                setPref('aiName', oneLine(typed, REPORT_NAME_MAX));
+            }, prefs().aiName);
+        }),
         { label: tr('About AiSList'), summary: tr('AiSList is a list of YouTube channels that make AI videos: anyone can propose one with a video as evidence, and its reviewers decide.'),
             picture: picture, unset: tr('The list and where it comes from'), choices: {
                 list: function () {
@@ -1138,7 +1153,7 @@ interface Brand {
     address(take: (url: string) => Promise<unknown>): void;
     name(): void;
     chosen(e?: Error): void;
-    /** Opens the colour picker (views/colour-page.ts) on the look's colours or the home screen tile's */
+    /** Opens the colour picker (views/colour-page.ts) on the look's colours, the home screen tile's or the subtitles' */
     colours(mode: ColourMode): void;
     /** Saves the look as it is as a theme, under a name typed */
     saveLook(): void;
@@ -1154,7 +1169,7 @@ interface Brand {
     song(look: SongLook | null): void;
     /** Opens the page to type on under title, nothing typed yet (Settings › Filters › Keywords); taken: told the text
      * typed, the right side drawn anew after */
-    type(title: string, taken: (text: string) => void): void;
+    type(title: string, taken: (text: string) => void, start?: string): void;
 }
 
 /** The columns of a grid of logo tiles */
@@ -1228,6 +1243,13 @@ function homeColorSetting(brand: Brand): Setting {
 function coloursSetting(brand: Brand): Setting {
     return pageSetting(tr('Colours'), tr('The background, the sidebar and the highlight, picked on the app'), 'black.png', function () { brand.colours('look'); },
         tr('Colours'), function () { return tr('press OK to pick them on the app'); });
+}
+
+/** The subtitles' colours (Settings › Language & subtitles; also the player's Subtitles › Colours): their page over a
+ * sample (views/colour-page.ts) */
+function captionColoursSetting(brand: Brand): Setting {
+    return pageSetting(tr('Subtitle colours'), tr('The colour of the text, its background and its outline, each as see-through as you like'), pic('language'),
+        function () { brand.colours('captions'); }, tr('Subtitle colours'), function () { return tr('press OK to pick them'); });
 }
 
 /** The app's font (Settings › Theme › Font), over the app, OK's font drawn on it: YouTube's Roboto, one of the app's
@@ -1494,6 +1516,7 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
             pref(tr('Subtitle size'), tr('How big subtitles are in Bolli\'s player'), pic('language'), 'captionSize', CAPTION_SIZES.map(function (size) {
                 return { value: size, name: size + ' %', note: size === 100 ? tr('as YouTube shows them') : '' };
             })),
+            captionColoursSetting(brand),
             audioLanguage(more)
         ] },
         { title: tr('Speed'), settings: [
@@ -1508,6 +1531,14 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
             pref(tr('Quick jumps'), tr('Jumping in a video in Bolli\'s player'), pic('send_feedback'), 'quickJumps',
                 onOff(tr('the picture comes in about half a second (what was loaded further ahead is loaded again)'), tr('the picture comes after about two seconds')))
         ]).concat([
+            // (issue #36: a bigger buffer, wherever Bolli's player plays: the page's engines, and Android's own video
+            // layer, which is handed it with each load (native.ts). The most more a choice holds: the signed-in engine
+            // holds no more than SABR_AHEAD_MB of a track ahead, so a video of the rate that fills that in the longer
+            // time holds most more; Android's layer no more than its own 64 MB in all, Loading.java MOST_BYTES)
+            pref(tr('Video buffer'), tr('How far ahead Bolli\'s player loads a video. The higher, the more memory it takes'), pic('send_feedback'), 'readAhead',
+                READ_AHEADS.map(function (seconds, i) {
+                    return { value: seconds, name: tr('{1} s', seconds), note: i ? tr('up to about {1} MB more memory while a video plays', Math.round(SABR_AHEAD_MB * (1 - READ_AHEADS[0] / seconds))) : tr('the least memory') };
+                })),
             pref(tr('Start picture'), tr('What shows behind the loading spinner while a video starts in Bolli\'s player, until it moves'), pic('reset_app'), 'startPicture', [
                 { value: 'tile', name: tr('The tile\'s picture'), note: tr('sharp, at once; it melts into the video once that moves') },
                 { value: 'frame', name: tr('The frame it starts on'), note: tr('the very picture it opens with, blurry: from YouTube\'s seek previews') },
@@ -1517,7 +1548,10 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
                 { value: 'sharpest', name: tr('Sharpest'), note: tr('the clearest pictures; they take the most memory (about 30 MB more while a video plays)') },
                 { value: 'sharp', name: tr('Sharp'), note: tr('clearer pictures, a little more memory') },
                 { value: 'standard', name: tr('Standard'), note: tr('YouTube\'s small pictures: softer on this screen, the least memory') }
-            ])
+            ]),
+            // (issue #41: on a slow device the slide is what takes the time, every frame of it a whole screen drawn)
+            pref(tr('Slide animations'), tr('How the screens, rows and lists move when you press the arrows'), pic('send_feedback'), 'slides',
+                onOff(tr('they slide to their place'), tr('they jump straight to their place: less to draw on a slow device')), applySlides)
         ]) },
         { title: tr('Theme'), settings: theme },
         { title: tr('Screens'), settings: ([
@@ -1567,6 +1601,9 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
                 ]),
             // (what is drawn over a video: moved here from Playback)
             tr('Player'),
+            // (a viewer's wish, r/webos 2026-12-15; the player asks it at each key)
+            pref(tr('Clean picture'), tr('Pause and jump in a video without the player\'s controls over it'), pic('clear_watch_history'), 'cleanPicture',
+                onOff(tr('only Up and Down show the controls; subtitles stay'), tr('the controls show at every pause and jump'))),
             pref(tr('Clock in videos'), tr('The time of day in a corner of the picture while a video plays in Bolli\'s player'), 'clock.png',
                 'videoClock', function () {
                     var shows = prefs().videoClockBar ? tr('only while the player\'s controls show') : tr('always there, also when the controls are hidden');
@@ -1583,6 +1620,9 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
                     { value: false, name: tr('Always'), note: tr('always there, also when the controls are hidden') },
                     { value: true, name: tr('With the controls'), note: tr('only while the player\'s controls show') }
                 ]),
+            // (issue #51; the player takes it as it shows next)
+            pref(tr('End time under the clock'), tr('When the video ends, under the clock in videos'), 'clock.png',
+                'videoClockEnd', onOff(tr('the time of day it ends, at the speed it plays at'), '')),
             // (a viewer's wish, 2026-12-09: the time still to play; the bar takes it at its next time)
             pref(tr('Time in the bar'), tr('What the time beside the progress bar in Bolli\'s player shows, after where the video is'), 'clock.png',
                 'barTime', [
@@ -1633,6 +1673,11 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
                 { value: 'muted', name: tr('Without sound'), note: '' },
                 { value: 'off', name: tr('Off'), note: '' }
             ]),
+            pref(tr('Long titles'), tr('A title too long for its tile, on the tile you rest on'), pic('send_feedback'), 'longTitles', [
+                { value: '', name: tr('Off'), note: tr('it ends in dots') },
+                { value: 'unfold', name: tr('Unfold'), note: tr('all of it shows at once, on more lines') },
+                { value: 'scroll', name: tr('Scroll'), note: tr('it glides to its end and back') }
+            ]),
             tr('Playlist page')
         ] as (Setting | string)[]).concat(listPage(), homeScreen()) },
         { title: tr('Filters'), settings: filters(brand.type) },
@@ -1655,7 +1700,7 @@ function bolli(pages: StartPage[], more: (pref: LanguagePref) => void, chat: () 
                     'dislikes.png', 'dislikes', onOff(tr('asked of returnyoutubedislike.com for each video whose watch page you open'), tr('no count')))
             ]),
             // (its picture drawn for the app: AiSList has no logo of its own)
-            group('AiSList', aislist()),
+            group('AiSList', aislist(brand.type)),
             group(tr('Screen off'), [
                 // Choosing one shows it; its picture drawn for the app, as Most replayed's
                 pref(tr('Screen off'), tr('How the screen goes black while the sound plays on: the Screen off shortcut (Settings › Remote) or the player\'s settings.'),
@@ -1865,9 +1910,14 @@ function rowsIn(r: Rows, settings: (Setting | string)[]): void {
     r.at = Math.max(0, Math.min(r.at, r.rows.length - 1));
 }
 
-/** A setting's row at the end of a list: its name, and the line for how it is set (drawn when it shows) */
+/** A setting's row at the end of a list: its name, and the line for how it is set (drawn when it shows). Made as a
+ * row whose line is empty (--one: the line keeps its place), so it is as tall before its line is drawn as after: the
+ * lists are measured for centring before that (measure), and a row that grew with its line, as it does at a larger
+ * text size, left every row under it lower than measured (the 2017 TV, 2026-12-17, Settings & menus at 30 px: the
+ * focused row past the screen's bottom from the list's middle on). No stylesheet may hide the empty line (app.css
+ * did, :empty: the row was then as low as its name alone) */
 function rowFor(r: Rows, s: Setting): Row {
-    var el = r.list.appendChild(h('div', 'by-settings-item by-settings-item--two')) as HTMLElement;
+    var el = r.list.appendChild(h('div', 'by-settings-item by-settings-item--two by-settings-item--one')) as HTMLElement;
     el.appendChild(h('div', 'by-settings-name', s.name || s.label));
     return { setting: s, el: el, value: el.appendChild(h('div', 'by-settings-value')) as HTMLElement };
 }
@@ -2161,7 +2211,7 @@ export class SettingsView implements View {
                 chosen: function (e) { self.brandChosen(e); }, colours: function (mode) { self.openColours(mode); },
                 saveLook: function () { self.saveLook(); }, icons: function () { self.openIcons(); }, sizes: function () { self.openSizes(); },
                 tiles: function () { self.openTiles(pages); },
-                sign: function (id) { self.previewSign(id); }, song: function (look) { self.previewSong(look); }, type: function (title, taken) { self.typeText(title, taken); } },
+                sign: function (id) { self.previewSign(id); }, song: function (look) { self.previewSong(look); }, type: function (title, taken, start) { self.typeText(title, taken, start); } },
             function () {
                 if (self.shown) {
                     self.drawPanel(true);
@@ -2699,11 +2749,11 @@ export class SettingsView implements View {
         });
     }
 
-    /** A text typed on the text page (with a space key) handed to taken, the right side drawn anew with the focus where
-     * it was */
-    private typeText(title: string, taken: (text: string) => void): void {
+    /** A text typed on the text page (with a space key; start: what it shows to begin with, '' none) handed to taken, the
+     * right side drawn anew with the focus where it was */
+    private typeText(title: string, taken: (text: string) => void, start?: string): void {
         var self = this;
-        this.typingPage().open(title, '', true, function (typed) {
+        this.typingPage().open(title, start || '', true, function (typed) {
             taken(typed);
             self.redrawn(true);
         });
@@ -2723,7 +2773,7 @@ export class SettingsView implements View {
         });
     }
 
-    /** Settings › Theme › Colours (mode 'look') or Branding › Tile colour ('tile'): its page at the right over the app,
+    /** Settings › Theme › Colours (mode 'look'), Branding › Tile colour ('tile') or Subtitle colours ('captions'): its page at the right over the app,
      * the screen behind in view as for the Theme settings (onPreview); closed: Settings as it was, the lines anew */
     private openColours(mode: ColourMode): void {
         var self = this;

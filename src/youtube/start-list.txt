@@ -4,7 +4,17 @@
 # 2017 TV: everything that had run 2500 ms after the page's load in any of 3 starts (rec1 658, rec2 660, rec3 668), added to 673 from earlier recordings.
 # The list decides speed only: what is missing here is read with the rest of the script the moment it is
 # called, and the app says so in its Error log (src/youtube/core/rest.ts).
-# Named by starts that had to read the rest early (start_use.mjs also): youtube/main.js#readyFocused youtube/views/videos.js#sameStart
+# Named by starts that had to read the rest early (start_use.mjs also): youtube/main.js#readyFocused youtube/views/videos.js#sameStart youtube/views/videos.js#FeedView.toldBar youtube/views/rail.js#Rail.clockWith youtube/views/videos.js#FeedView.placeBar youtube/views/videos.js#SearchBar.setDown youtube/ui/theme.js#bareTop youtube/ui/theme.js#sidePad youtube/ui/theme.js#bareRules youtube/ui/theme.js#barePad youtube/main.js#hidesTaken
+# (the last nine on 2026-12-20: what a start with Settings › Screens › Auto-hide runs; the first five by the TV's word, with the search bar and the clock hidden; sidePad, bareRules, barePad and hidesTaken by reading, for the sidebar hidden)
+# Named by hand, 2026-12-16 (the recordings were made in English): what the translation module runs as it is read in
+# every language (rightToLeft, rightToLeftRules), in another language than English (readJson: its table) and in one
+# written right to left (markFromTheRight, fromTheRight); tests/youtube-i18n.test.mjs holds them here.
+# Named by hand, 2026-12-20: youtube/api/streams.js#stillWanted, playableStreams's test whether the viewer still waits, written
+# inline there before (playableStreams is listed, and may run it at any start, ahead or a viewer's).
+# Named by hand, 2026-12-20: youtube/main.js#drawRootClass, through which updateMenu writes #app's classes at every key.
+# Named by hand, 2026-12-22, what listed functions always call (tests/youtube-two-scripts.test.mjs finds such): youtube/main.js#fitUnfitted (updateMenu),
+# youtube/api/streams.js#pastGuestCut, #guestCut and #firstBySabr (playableStreams, firstStreams: a tile's video loaded ahead),
+# youtube/api/kept-pages.js#Keeper.use (Keeper.entry).
 youtube/api/accounts.js#keptProfiles
 youtube/api/accounts.js#seen
 youtube/api/aes.js#aesCtr
@@ -76,6 +86,7 @@ youtube/api/kept-pages.js#Keeper.get
 youtube/api/kept-pages.js#Keeper.kind
 youtube/api/kept-pages.js#Keeper.prune
 youtube/api/kept-pages.js#Keeper.taken
+youtube/api/kept-pages.js#Keeper.use
 youtube/api/kept-pages.js#pruneKept
 youtube/api/kept-rows.js#hash
 youtube/api/kept-rows.js#inLanguage
@@ -156,25 +167,31 @@ youtube/api/sponsorblock.js#sha256Hex
 youtube/api/streams.js#addressOf
 youtube/api/streams.js#addressSeen
 youtube/api/streams.js#askSigned
-youtube/api/streams.js#botKnown
+youtube/api/streams.js#botBy
 youtube/api/streams.js#botOn
+youtube/api/streams.js#botStep
+youtube/api/streams.js#firstBySabr
 youtube/api/streams.js#firstStreams
+youtube/api/streams.js#guestCut
 youtube/api/streams.js#holdsNow
 youtube/api/streams.js#keep
+youtube/api/streams.js#keptAs
 youtube/api/streams.js#keptOf
+youtube/api/streams.js#knownOf
 youtube/api/streams.js#learnedNow
+youtube/api/streams.js#pastGuestCut
 youtube/api/streams.js#playableStreams
 youtube/api/streams.js#protectedAlone
 youtube/api/streams.js#sabrFirstNow
 youtube/api/streams.js#sabrPlayback
 youtube/api/streams.js#sabrStreams
 youtube/api/streams.js#screenAgain
-youtube/api/streams.js#setLineDown
 youtube/api/streams.js#signedAhead
 youtube/api/streams.js#signedInFirst
 youtube/api/streams.js#signedPlayer
 youtube/api/streams.js#someoneSignedIn
 youtube/api/streams.js#soundSignedIn
+youtube/api/streams.js#stillWanted
 youtube/api/streams.js#streamsBy
 youtube/api/streams.js#stuckFor
 youtube/api/streams.js#withN
@@ -240,6 +257,7 @@ youtube/api/youtube.js#randomText
 youtube/api/youtube.js#renewAhead
 youtube/api/youtube.js#sameIdentity
 youtube/api/youtube.js#send
+youtube/api/youtube.js#setLineDown
 youtube/api/youtube.js#signInEnds
 youtube/api/youtube.js#signInOf
 youtube/api/youtube.js#stored
@@ -251,9 +269,12 @@ youtube/api/youtube.js#youtubeLanguage
 youtube/api/youtube.js#youtubePage
 youtube/cast.js#Cast
 youtube/cast.js#Cast.launched
+youtube/cast.js#askedIn
 youtube/cast.js#extraOf
 youtube/cast.js#launchParams
+youtube/cast.js#launchedLink
 youtube/cast.js#nothingTold
+youtube/cast.js#targetOf
 youtube/core/dom.js#atLoad
 youtube/core/dom.js#atShown
 youtube/core/dom.js#fadeInImages
@@ -280,14 +301,22 @@ youtube/core/http.js#getJson
 youtube/core/http.js#parse
 youtube/core/http.js#query
 youtube/core/http.js#send
+youtube/core/i18n.js#fromTheRight
 youtube/core/i18n.js#known
 youtube/core/i18n.js#language
+youtube/core/i18n.js#markFromTheRight
+youtube/core/i18n.js#readJson
+youtube/core/i18n.js#rightToLeft
+youtube/core/i18n.js#rightToLeftRules
 youtube/core/i18n.js#tr
 youtube/core/keys.js#down
 youtube/core/keys.js#initKeys
 youtube/core/keys.js#isTyping
 youtube/core/keys.js#keyCame
 youtube/core/keys.js#lastKeyAt
+youtube/core/keys.js#okHeldBy
+youtube/core/keys.js#okReleased
+youtube/core/keys.js#okTakenBy
 youtube/core/keys.js#ownPress
 youtube/core/keys.js#press
 youtube/core/keys.js#releaseOk
@@ -335,12 +364,15 @@ youtube/main.js#drawBare
 youtube/main.js#drawClock
 youtube/main.js#drawCorner
 youtube/main.js#drawPageClass
+youtube/main.js#drawRootClass
 youtube/main.js#dropBuilt
 youtube/main.js#feedOptions
 youtube/main.js#feedSection
 youtube/main.js#feedTexts
+youtube/main.js#fitUnfitted
 youtube/main.js#focusedTile
 youtube/main.js#hideClasses
+youtube/main.js#hidesTaken
 youtube/main.js#homeLink
 youtube/main.js#idleSoon
 youtube/main.js#keptFeed
@@ -357,6 +389,7 @@ youtube/main.js#picturesWaiting
 youtube/main.js#preloadFocused
 youtube/main.js#pressKey
 youtube/main.js#readyFocused
+youtube/main.js#titleFocused
 youtube/main.js#route
 youtube/main.js#rowSection
 youtube/main.js#runShortcut
@@ -407,6 +440,9 @@ youtube/player/own-player.js#OwnPlayer.peeking
 youtube/player/own-player.js#OwnPlayer.ready
 youtube/player/own-player.js#OwnPlayer.readyFor
 youtube/player/own-player.js#OwnPlayer.setClock
+youtube/player/video-clock.js#VideoClock
+youtube/player/video-clock.js#VideoClock.set
+youtube/player/video-clock.js#VideoClock.tell
 youtube/player/own-player.js#OwnPlayer.setVolume
 youtube/player/own-player.js#OwnPlayer.takeVolume
 youtube/player/own-player.js#OwnPlayer.unready
@@ -466,6 +502,10 @@ youtube/ui/icons.js#railIcon
 youtube/ui/icons.js#setIcon
 youtube/ui/icons.js#setIconStyle
 youtube/ui/icons.js#setRailSet
+youtube/ui/long-title.js#putBack
+youtube/ui/long-title.js#restTitle
+youtube/ui/long-title.js#setTitle
+youtube/ui/long-title.js#stopTitle
 youtube/ui/logo.js#accountNow
 youtube/ui/logo.js#byItsAddress
 youtube/ui/logo.js#drawLogo
@@ -519,9 +559,13 @@ youtube/ui/text-sizes.js#sizeIn
 youtube/ui/text-sizes.js#tileLines
 youtube/ui/text-sizes.js#tileSpace
 youtube/ui/theme.js#applyLook
+youtube/ui/theme.js#applySlides
 youtube/ui/theme.js#applyTheme
 youtube/ui/theme.js#autoText
 youtube/ui/theme.js#backgroundRules
+youtube/ui/theme.js#barePad
+youtube/ui/theme.js#bareRules
+youtube/ui/theme.js#bareTop
 youtube/ui/theme.js#channelsOf
 youtube/ui/theme.js#fillNewParts
 youtube/ui/theme.js#hideKey
@@ -563,6 +607,7 @@ youtube/ui/theme.js#shown
 youtube/ui/theme.js#shownSizes
 youtube/ui/theme.js#shownTiles
 youtube/ui/theme.js#sideHidden
+youtube/ui/theme.js#sidePad
 youtube/ui/theme.js#signRules
 youtube/ui/theme.js#spaceKey
 youtube/ui/theme.js#stamped
@@ -616,6 +661,7 @@ youtube/ui/tile-sizes.js#widthFactor
 youtube/ui/toast.js#toastDark
 youtube/views/rail.js#Rail
 youtube/views/rail.js#Rail.arrange
+youtube/views/rail.js#Rail.clockWith
 youtube/views/rail.js#Rail.defaultOrder
 youtube/views/rail.js#Rail.fit
 youtube/views/rail.js#Rail.fitSoon
@@ -688,6 +734,7 @@ youtube/views/videos.js#FeedView.newStack
 youtube/views/videos.js#FeedView.onKey
 youtube/views/videos.js#FeedView.pitch
 youtube/views/videos.js#FeedView.place
+youtube/views/videos.js#FeedView.placeBar
 youtube/views/videos.js#FeedView.renewIfOld
 youtube/views/videos.js#FeedView.renewInFront
 youtube/views/videos.js#FeedView.rowAhead
@@ -696,7 +743,9 @@ youtube/views/videos.js#FeedView.rowOf
 youtube/views/videos.js#FeedView.rowsTop
 youtube/views/videos.js#FeedView.setFocused
 youtube/views/videos.js#FeedView.show
+youtube/views/videos.js#FeedView.toldBar
 youtube/views/videos.js#SearchBar
+youtube/views/videos.js#SearchBar.setDown
 youtube/views/videos.js#SearchBar.setFocused
 youtube/views/videos.js#linesOf
 youtube/views/videos.js#onFailed

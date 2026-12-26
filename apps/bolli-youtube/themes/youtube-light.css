@@ -76,8 +76,9 @@ html, body { background: #fff }
 .by-rail-rule { background-color: currentColor }
 .by-rail-hint { background: rgba(0, 0, 0, 0.05); color: #0f0f0f }
 .by-video-clock, .by-sizes-clock-time { color: #fff }
+.by-video-ends { color: #fff }
 .by-sizes-clock-time { background: rgba(0, 0, 0, .3) }
-.by-video-clock { background: rgba(0, 0, 0, .6) }
+.by-video-clock, .by-video-ends { background: rgba(0, 0, 0, .6) }
 .by-clock-mark { background: currentColor }
 .by-clock-hour, .by-clock-minute { background: currentColor }
 .by-clock-hub { background: currentColor }
@@ -121,7 +122,7 @@ html, body { background: #fff }
 .by-sizes-clock-time .by-clock-card { background: rgba(0, 0, 0, .3) }
 .by-video-clock .by-clock-card { background: rgba(0, 0, 0, .6) }
 .by-clock .by-clock-card:after, .by-clock .by-clock-now--night { background: #fff }
-.by-video-clock .by-clock-card:after, .by-sizes-clock-time .by-clock-card:after { background: rgba(0, 0, 0, .6) }
+.by-video-clock .by-clock-card:after, .by-video-ends .by-clock-card:after, .by-sizes-clock-time .by-clock-card:after { background: rgba(0, 0, 0, .6) }
 .by-video-clock .by-clock-now--night, .by-sizes-clock-time .by-clock-now--night { background: #000 }
 .bd-row-title { color: #484848 }
 .by-watch .bd-row-title { color: #b7b7b7 }
@@ -291,7 +292,9 @@ html, body { background: #fff }
 .by-colours-tab--on { background: #f1f1f1; color: #0f0f0f }
 .by-colours-label { color: #aaa }
 .by-colours-swatch { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22) }
-.by-colours-swatch--same { background: repeating-linear-gradient(135deg, #444 0, #444 5px, #2c2c2c 5px, #2c2c2c 10px) !important; color: #f1f1f1 !important }
+.by-colours-swatch--same { background-image: repeating-linear-gradient(135deg, #444 0, #444 5px, #2c2c2c 5px, #2c2c2c 10px); color: #f1f1f1 !important }
+.by-colours--captions .by-colours-swatch--same.by-colours--set:before { background: #0f0f0f; box-shadow: 0 0 0 3px #f1f1f1 }
+.by-colours--captions .by-colours-swatch--same { background-image: repeating-linear-gradient(135deg, transparent 0, transparent 7px, rgba(0, 0, 0, .55) 7px, rgba(0, 0, 0, .55) 10px) }
 .by-colours-slider-name { color: #aaa }
 .by-colours-degrees { color: #f1f1f1 }
 .by-colours-track { background: linear-gradient(to right, #f00 0%, #ff0 16.67%, #0f0 33.33%, #0ff 50%, #00f 66.67%, #f0f 83.33%, #f00 100%) }
@@ -301,6 +304,7 @@ html, body { background: #fff }
 .by-colours-style-name { color: #bbb }
 .by-colours-style.by-colours--focused .by-colours-style-name { color: #f1f1f1 }
 .by-colours-code { background: #333 }
+.by-colours-track--clear { background-color: #ccc; background-image: linear-gradient(45deg, #777 25%, transparent 25%, transparent 75%, #777 75%), linear-gradient(45deg, #777 25%, transparent 25%, transparent 75%, #777 75%) }
 .by-colours-now { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25) }
 .by-colours-swatch.by-colours--focused:after { box-shadow: 0 0 0 3px #f1f1f1 }
 .by-colours-style.by-colours--focused .by-colours-style-square:after { box-shadow: 0 0 0 3px #f1f1f1 }
@@ -359,6 +363,8 @@ html, body { background: #fff }
 .by-colours-bar-knob { background: #f00 }
 .by-colours-sign-name { color: #aaa }
 .by-colours-sign-note { color: #aaa }
+.by-colours-day { background: radial-gradient(circle at 92px 130px, #fff3b0 0, #fff3b0 45px, rgba(255, 243, 176, 0) 47px), linear-gradient(to bottom, #a9d8f0 0, #d9edf7 440px, #f4fafd 442px, #fff 672px) }
+.by-colours-night { background: radial-gradient(circle at 220px 120px, #e8ecff 0, #e8ecff 29px, rgba(232, 236, 255, 0) 31px), linear-gradient(to bottom, #0a1230 0, #1c2750 440px, #0e1530 442px, #070b1c 672px) }
 .by-colours-panels-button { background: #373737; color: #f1f1f1 }
 .by-colours-comments { background: #171717 }
 .by-colours-comments-head { color: #f1f1f1 }

@@ -100,6 +100,36 @@
 // that gets two scripts today) the file is asked for as text; and a stand-in that has to read the rest before
 // it was asked for asks for text too, since a page may not ask for bytes and wait.
 //
+// A declarations piece counts as read before it runs ($$step: $$run($$next++)): in a browser an error in a piece does
+// not come out of appendChild but reaches window.onerror while the piece is still on the stack, and the app's handler
+// calls stand-ins of its own (core/problems.ts watchScripts); they must read on past the piece, not run the same piece
+// again (which threw again inside the error's dispatch, where it went nowhere, and the error was lost from the Error
+// log). The piece's own $$run then says the file could not be read, unless the handler's read was the file's last
+// step (then the count it checks is whole). Not so the names piece, the file's last: run again by the handler's read,
+// its error is lost; and an error while a file cannot be read at all (cut short, missing) is not told either, since
+// the handler and problem() itself use helpers of the later files (places, rawOf, clean). Both come only of a fault of
+// the build or of the install, the Error log's own screen is in those files too, and the first script's bytes are
+// every start's: nothing is spent on them there. The same for a lazy class: its turn is cleared before the class is made, so one whose making threw is
+// skipped for good and stays behind its stand-in, which says it is not there yet; never made twice, so instanceof and
+// its statics hold.
+//
+// A third part (split's third; Bolli YouTube's app-more.js, by src/youtube/more-list.txt): what a start on another
+// start page runs (Subscriptions, Library, Search, Music) and a start on Home does not. Without it such a start's
+// first screen called a stand-in and read the whole rest before its first frame: on the 2017 TV, 2026-12-20,
+// 0.35-0.65 s later than Home's; and the start list naming it too made every start on Home read 120 KB more (its
+// first frame 1157 to 1200 ms). So it is a file of its own, made as the rest is (pieces of declarations, the lazy
+// classes, the names last), read alone by its own stand-ins, and before the rest wherever the rest is read (the
+// rest's code calls the third part's functions by their names); a start on Home reads it after its first screen,
+// right before the rest, where it read the rest alone. What the first script holds is settled by the start list
+// alone, before the third part is cut out of the rest, so the first script is the one it would be without it but
+// for its loader and the word its stand-ins give for the file they read (,0); a unit goes from the rest to the
+// third part only (its list, and what the third part's own code needs there as the first script's needs it here:
+// a function it uses as a value, a class it uses at all, a method whose name it reads), and what the third part
+// calls of the rest stands behind a stand-in, the third part's own where the first script has none. A kept class's
+// moved methods may be in both: each file's object between its prototype and its parent's takes the other's from
+// the one it replaces. The Error log tells a read of the rest before the first screen ($$early), not one of the
+// third part alone ($$more: what a start on another page does by design).
+//
 // Not the same as the whole script, and accepted: a kept class's moved methods are not its prototype's own
 // properties but those of an object between it and its parent's (above), so they come after its kept ones when an
 // instance's names are listed (for...in), and the prototype's own names lack them (hasOwnProperty, Object.keys,
@@ -125,40 +155,48 @@ const PIECE = 22000;
  * 15-18 ms) */
 const STEP_MS = 6;
 
-/** The loader and the stand-in makers, at the first script's top (ES5; file: the rest's file name beside the page).
- * $$had: the rest is read and its functions have their names. $$text: the rest's file while it is being read (its
- * bytes, or its text where it was asked for as text); $$dec: the decoder that makes text of the bytes (0: the file
- * is text); $$cuts: where each piece is, from the file's last line (numbered(): from, to, line, and so on);
- * $$part(a,b): the file's text from a to b. $$p: how far the first script's own lines have come
- * (the last $$at). $$t: the rest's functions that wait for a turn, each making a lazy class ($$l: how far they have
- * run); $$u: those that give a kept class its moved methods (the turn, the function, and so on; $$c: how far they
- * have run). $$ok: how many pieces have run to their last line. $$early: the name whose stand-in had to read the
- * rest at once ('' while none had to), as units() names it: $name for a function or a class, $Class.method for a
- * method.
- * For the app (src/youtube/core/rest.ts): $$rest(done) asks for the rest's file without holding the page, done()
- * once it is there; then $$step() does one step of reading it (a piece; some lazy classes; the names and the kept
- * classes' methods) and says whether more are left. A rest that is not there (the app's own file, beside its page)
- * or whose last line does not say where its pieces are (a file cut short: nothing of it is kept, and the next to
- * need the rest asks again) throws, here and in a stand-in alike: the app cannot run without it.
+/** The loader and the stand-in makers, at the first script's top (ES5; files: the files beside the page that hold
+ * what moved, in the order they are read: the third part where there is one (split's third), then the rest). The
+ * files are read one after another, each whole before the next, and reading one reads every one before it first:
+ * the rest's code reaches the third part's by its names, which only a third part read gives.
+ * $$F: the files; $$n: how many; $$in: how many are read (their functions have their names); $$had: all of them are
+ * (the rest is read). $$text: the file being read while it is read (its bytes, or its text where it was asked for
+ * as text); $$dec: the decoder that makes text of the bytes (0: the file is text); $$cuts: where each of its pieces
+ * is, from its last line (numbered(): from, to, line, and so on); $$next: its next piece; $$part(a,b): its text from
+ * a to b. $$p: how far the first script's own lines have come (the last $$at). $$t: the functions that wait for a
+ * turn, each making a lazy class ($$l: how far the file being read has made them); $$u: those that give a kept
+ * class its moved methods (the turn, the function, and so on; a file's pushed as it is read, so with a third part
+ * not in the turns' order: each is looked for by its turn, and run ones are -1). Only a file read whole has any
+ * of these that wait: a file is read to its end in one go wherever the first script's own lines still run (a
+ * stand-in reads all of it), and in steps only after they have all run. $$ok: how many pieces have run to their
+ * last line. $$early: the name whose stand-in had to read the rest at once ('' while none had to), as units()
+ * names it: $name for a function or a class, $Class.method for a method. $$more: the same for the third part alone
+ * (a start on a page whose screen is in the third part reads it before its first screen: foreseen, no fault).
+ * For the app (src/youtube/core/rest.ts): $$rest(done) asks for the next file to read without holding the page,
+ * done() once it is there; then $$step() does one step of reading it (a piece; some lazy classes; the names and
+ * the kept classes' methods) and says whether more of it are left; at its end the next file is asked for the same
+ * way, until $$had. A file that is not there (the app's own, beside its page) or whose last line does not say
+ * where its pieces are (a file cut short: nothing of it is kept, and the next to need it asks again) throws, here
+ * and in a stand-in alike: the app cannot run without it.
  * A piece is run as a script of the page (a script element given its text runs at once), not by eval: the rest is
  * strict code, and what strict code declares under eval is eval's own, not the page's. Before its text it is given
  * as many empty lines as come before it in the file ($$pad: cut from one string of line breaks; made anew for each
  * piece they cost the 2017 TV up to 8 ms a piece): a place in it is the file's line, for the Error log */
-export const loader = (file, ms) => `var $$p=-1,$$t=[],$$u=[],$$l=0,$$c=0,$$ok=0,$$had=0,$$early='',$$text=0,$$cuts=0,$$dec=0,$$next=0,$$pad='\\n';
-function $$do(i){var f=$$t[i],n=$$c;if(f){$$t[i]=0;f()}for(;n<$$u.length;n+=2){if($$u[n]===i){f=$$u[n+1];$$u[n]=-1;f()}}}
-function $$at(i){$$p=i;if($$had){$$do(i)}}
+export const loader = (files, ms) => `var $$p=-1,$$t=[],$$u=[],$$l=0,$$in=0,$$n=${files.length},$$F=${JSON.stringify(files)},$$ok=0,$$had=0,$$early='',$$more='',$$text=0,$$cuts=0,$$dec=0,$$next=0,$$pad='\\n';
+function $$do(i){var f=$$t[i],n=0;if(f){$$t[i]=0;f()}for(;n<$$u.length;n+=2){if($$u[n]===i){f=$$u[n+1];$$u[n]=-1;f()}}}
+function $$at(i){$$p=i;if($$in){$$do(i)}}
 function $$part(a,b){return $$dec?$$dec.decode(new Uint8Array($$text,a,b-a)):$$text.slice(a,b)}
-function $$got(text){if(!$$text&&!$$had){var n=text?text.byteLength||text.length:0,a,c;if(n>13){$$dec=text.byteLength?new TextDecoder():0;$$text=text;a=+$$part(n-12,n-3);c=a>0&&a<n-13?$$part(a,n-13).split(','):0}if(!c||c.length%3){$$text=0;throw new Error('${file} could not be read')}$$cuts=c;while($$pad.length<+c[c.length-1]){$$pad+=$$pad}}}
-function $$run(k){var n=$$ok,s=document.createElement('script');s.text=$$pad.slice(0,$$cuts[k*3+2]-1)+$$part(+$$cuts[k*3],+$$cuts[k*3+1])+'\\n//# sourceURL=${file}';document.head.appendChild(s);document.head.removeChild(s);if($$ok!==n+1){throw new Error('${file} could not be read')}}
-function $$step(){if($$had||!$$text){return false}var n=$$cuts.length/3-1,f,m=0,T;if($$next<n){$$run($$next++);return true}if($$next===n){for(T=Date.now();$$l<=$$p;){f=$$t[$$l];$$t[$$l++]=0;if(f){f();m=1;if(Date.now()-T>=${ms === undefined ? STEP_MS : ms}){return true}}}$$next++;if(m){return true}}$$run(n);for(;$$c<$$u.length&&$$u[$$c]<=$$p;$$c+=2){f=$$u[$$c+1];$$u[$$c]=-1;f()}$$text=0;$$had=1;return false}
-function $$now(name){if(!$$early){$$early=name}if(!$$text){var x=new XMLHttpRequest();x.open('GET','${file}',false);x.send();$$got(x.responseText)}while($$step()){}}
-function $$rest(done){if($$had||$$text){done();return}var x=new XMLHttpRequest();x.open('GET','${file}',true);if(window.TextDecoder){x.responseType='arraybuffer'}x.onreadystatechange=function(){if(x.readyState===4){$$got(x.responseType?x.response:x.responseText);done()}};x.send()}
-function $$f(name){var s=function(){if(!$$had){$$now(name)}var f=window[name];if(f===s){throw new TypeError(name+' is not there yet')}return f.apply(this,arguments)};return s}
-function $$s(p,name,c){var s=function(){if(!$$had){$$now(c+'.'+name)}var f=p[name];if(f===s){throw new TypeError(name+' is not there yet')}return f.apply(this,arguments)};return s}
+function $$got(text,k){if(!$$text&&k===$$in&&!$$had){var n=text?text.byteLength||text.length:0,a,c;if(n>13){$$dec=text.byteLength?new TextDecoder():0;$$text=text;a=+$$part(n-12,n-3);c=a>0&&a<n-13?$$part(a,n-13).split(','):0}if(!c||c.length%3){$$text=0;throw new Error($$F[k]+' could not be read')}$$cuts=c;$$next=0;$$l=0;while($$pad.length<+c[c.length-1]){$$pad+=$$pad}}}
+function $$run(k){var n=$$ok,f=$$F[$$in],s=document.createElement('script');s.text=$$pad.slice(0,$$cuts[k*3+2]-1)+$$part(+$$cuts[k*3],+$$cuts[k*3+1])+'\\n//# sourceURL='+f;document.head.appendChild(s);document.head.removeChild(s);if($$ok!==n+1){throw new Error(f+' could not be read')}}
+function $$step(){if($$had||!$$text){return false}var n=$$cuts.length/3-1,f,m=0,T;if($$next<n){$$run($$next++);return true}if($$next===n){for(T=Date.now();$$l<=$$p;){f=$$t[$$l];$$t[$$l++]=0;if(f){f();m=1;if(Date.now()-T>=${ms === undefined ? STEP_MS : ms}){return true}}}$$next++;if(m){return true}}$$run(n);for(n=0;n<$$u.length;n+=2){if($$u[n]>=0&&$$u[n]<=$$p){f=$$u[n+1];$$u[n]=-1;f()}}$$text=0;$$had=++$$in<$$n?0:1;return false}
+function $$now(name,k){var x;if(!(k<$$n-1)){k=$$n-1;if(!$$early){$$early=name}}else if(!$$more){$$more=name}while($$in<=k){if(!$$text){x=new XMLHttpRequest();x.open('GET',$$F[$$in],false);x.send();$$got(x.responseText,$$in)}while($$step()){}}}
+function $$rest(done){if($$had||$$text){done();return}var k=$$in,x=new XMLHttpRequest();x.open('GET',$$F[k],true);if(window.TextDecoder){x.responseType='arraybuffer'}x.onreadystatechange=function(){if(x.readyState===4){$$got(x.responseType?x.response:x.responseText,k);done()}};x.send()}
+function $$f(name,k){var s=function(){if(!$$had&&!($$in>k)){$$now(name,k)}var f=window[name];if(f===s){throw new TypeError(name+' is not there yet')}return f.apply(this,arguments)};return s}
+function $$s(p,name,c,k){var s=function(){if(!$$had&&!($$in>k)){$$now(c+'.'+name,k)}var f=p[name];if(f===s){throw new TypeError(name+' is not there yet')}return f.apply(this,arguments)};return s}
 function $$mid(p){function F(){}F.prototype=p;return new F()}
-function $$m(p,names,c){var l=names.split(','),i=0,m=$$mid(Object.getPrototypeOf(p));for(;i<l.length;i++){m[l[i]]=$$s(p,l[i],c)}p.__proto__=m}
+function $$m(p,names,c,more){var l=names?names.split(','):[],i=0,m=$$mid(Object.getPrototypeOf(p));for(;i<l.length;i++){m[l[i]]=$$s(p,l[i],c)}l=more?more.split(','):[];for(i=0;i<l.length;i++){m[l[i]]=$$s(p,l[i],c,0)}p.__proto__=m}
 function $$new(p){return $$mid(Object.getPrototypeOf(Object.getPrototypeOf(p)))}
-function $$k(name){var s=function(){if(!$$had){$$now(name)}var C=window[name];if(C===s){throw new TypeError(name+' is not there yet')}var o=Object.create(C.prototype),r=C.apply(o,arguments);return r&&(typeof r==='object'||typeof r==='function')?r:o};return s}
+function $$k(name,k){var s=function(){if(!$$had&&!($$in>k)){$$now(name,k)}var C=window[name];if(C===s){throw new TypeError(name+' is not there yet')}var o=Object.create(C.prototype),r=C.apply(o,arguments);return r&&(typeof r==='object'||typeof r==='function')?r:o};return s}
 `;
 
 /** The rest's text, made compact (tools/lib.mjs compact: its lines are final then), with the line each piece begins
@@ -504,8 +542,10 @@ export function units(built, modules) {
  * which the module stays whole (none where not given); ms: for how long the loader makes lazy classes in one step
  * (STEP_MS where not given). piece and ms are given by the tests only (the builds pass the app's cut.piece, which no
  * app sets). rest is to be made compact and then numbered(). report: what moved and what stayed, in numbers and
- * names */
-export function split(built, modules, hot, file, piece, whole, ms) {
+ * names. third, where given ({ list, file }: the keys of what a start on another page runs, a Set, and its file
+ * beside the page): a third script beside start and rest, more, made and numbered as the rest is, of what of the
+ * rest that list names (the header's "A third part") */
+export function split(built, modules, hot, file, piece, whole, ms, third) {
     const { stmts, items, uses, members, top } = read(built, modules);
     // The list as given, for the report (hot is widened below where whole is given): how many keys it has, and how
     // many of them name nothing in the bundle (a function renamed or gone since the recording)
@@ -531,8 +571,13 @@ export function split(built, modules, hot, file, piece, whole, ms) {
     // A module of which a start runs a share of the units (whole, where given: 1/3 says a third or more) stays
     // whole: what differs from one start to the next is which of its small functions the first screen's rows and
     // YouTube's answers happen to need (a tile with a progress bar, another kind of picture), and those live beside
-    // the ones every start runs
+    // the ones every start runs. The same for the third part, by its list and the start list together: a module
+    // that only both together name a share of goes to the third part whole, but for what the first script holds
     const wholly = [];
+    const whollyMore = [];
+    const more = new Set(third ? third.list : []);
+    const listedMore = more.size;
+    const staleMore = [...more].filter((k) => !known.has(k)).length;
     if (whole > 0) {
         const byModule = new Map();
         for (const item of items) {
@@ -548,6 +593,13 @@ export function split(built, modules, hot, file, piece, whole, ms) {
             if (ran && ran < keys.length && ran / keys.length >= whole) {
                 keys.forEach((k) => hot.add(k));
                 wholly.push(id);
+            }
+        }
+        for (const [id, keys] of byModule) {
+            const ran = keys.filter((k) => hot.has(k) || more.has(k)).length;
+            if (keys.some((k) => more.has(k) && !hot.has(k)) && ran < keys.length && ran / keys.length >= whole) {
+                keys.forEach((k) => more.add(k));
+                whollyMore.push(id);
             }
         }
     }
@@ -667,6 +719,68 @@ export function split(built, modules, hot, file, piece, whole, ms) {
         }
     }
 
+    // Which file each moved unit goes to (its tier: 1 the third part, 2 the rest): the third part's list, and what
+    // the third part's own code must find there and not behind a stand-in, until nothing changes. Only ever from the
+    // rest to the third part: what the first script holds is settled above by the start list alone, so with a third
+    // part the first script holds the same, but for its loader and the file its stand-ins name
+    //   - a function the third part uses as a value (a stand-in is another function than the real one);
+    //   - a lazy class the third part uses at all, a parent's too (a stand-in for a class may only stand from the
+    //     line the class was made at, which only the first script's lines mark: the class goes with it instead);
+    //   - a kept class's moved method whose name the third part reads without calling it.
+    // A function of the rest the third part calls stays in the rest, behind a stand-in (the first script's where it
+    // calls it too, else one the third part makes); the rest's code reaches the third part's by their names, the
+    // third part being read whole before the rest
+    for (const item of items) {
+        if (item.kind === 'fn' && item.moved || item.kind === 'class' && item.lazy) {
+            item.tier = more.has(item.key) ? 1 : 2;
+        }
+        for (const m of item.kind === 'class' && !item.lazy ? item.methods : []) {
+            if (m.moved) { m.tier = more.has(m.key) ? 1 : 2; }
+        }
+    }
+    /** Whether a place of the bundle is in the third part, as the units stand now */
+    let inMore = () => false;
+    for (let again = !!third; again;) {
+        again = false;
+        const spans = [];
+        for (const item of items) {
+            if (item.tier === 1) { spans.push([item.node.start, item.node.end]); }
+            for (const m of item.kind === 'class' && !item.lazy ? item.methods : []) {
+                if (m.tier === 1) { spans.push([m.fn.start, m.fn.end]); }
+            }
+        }
+        spans.sort((a, b) => a[0] - b[0]);
+        inMore = (pos) => {
+            const lo = lower(spans.length, (i) => spans[i][1] <= pos);
+            return lo < spans.length && spans[lo][0] <= pos;
+        };
+        for (const u of uses) {
+            const item = u.scope === top ? byName.get(u.name) : null;
+            if (!item || item.tier !== 2 || u.role === 'declared' || !inMore(u.start)) {
+                continue;
+            }
+            if (item.kind === 'fn' && u.role !== 'call') {
+                item.tier = 1;
+                again = true;
+                why.push(item.name + ': a function the third part uses as a value');
+            } else if (item.kind === 'class') {
+                item.tier = 1;
+                again = true;
+                why.push(item.name + ': a class the third part uses');
+            }
+        }
+        const read3 = new Set(members.filter((m) => m.role === 'read' && inMore(m.start)).map((m) => m.name));
+        for (const item of items) {
+            for (const m of item.kind === 'class' && !item.lazy ? item.methods : []) {
+                if (m.tier === 2 && read3.has(m.name)) {
+                    m.tier = 1;
+                    again = true;
+                    why.push(item.name + '.' + m.name + ': a method whose name the third part reads without calling it');
+                }
+            }
+        }
+    }
+
     // The names as they are written in both scripts: the bundle's own with a $ before them; in a method written
     // out of its class's wrapper (every one that uses nothing of the wrapper but the class and its parent, in a
     // class whose wrapper runs nothing of its own as the class is made), the class by its name at the top and its
@@ -712,11 +826,14 @@ export function split(built, modules, hot, file, piece, whole, ms) {
         return out + built.slice(at, b);
     };
 
-    // The two scripts. The rest in pieces of declarations, each with the turns' functions of its classes; a last
-    // piece that gives the moved functions their names
+    // The scripts. The rest (and the third part) in pieces of declarations, each with the turns' functions of its
+    // classes; a last piece that gives the moved functions their names
     const called = new Set(uses.filter((u) => u.scope === top && u.role !== 'declared' && within(u.start)).map((u) => u.name));
+    /** What the third part's own code calls (a function of the rest among them has a stand-in, and a name of its own
+     * in the rest, as one the first script calls) */
+    const calledMore = new Set(uses.filter((u) => u.scope === top && u.role === 'call' && inMore(u.start)).map((u) => u.name));
     const most = piece || PIECE;
-    /** Every name at the top of the two scripts: the bundle's own, and the ones given here */
+    /** Every name at the top of the scripts: the bundle's own, and the ones given here */
     const taken = new Set([...top.names].map((name) => '$' + name));
     const own = (name) => {
         if (taken.has(name)) { throw new Error('split: two things at the top would be named ' + name); }
@@ -724,23 +841,29 @@ export function split(built, modules, hot, file, piece, whole, ms) {
         return name;
     };
     const standIns = [];
+    /** The third part's stand-ins: for what of the rest it calls and the first script does not */
+    const moreStandIns = [];
     const first = [];
-    const pieces = [];
-    const gives = [];
+    /** By tier (1: the third part, 2: the rest): its pieces of declarations, the piece being filled, its names */
+    const pieces = [null, [], []];
+    const now = [null, null, null];
+    const gives = [null, [], []];
+    /** The word a stand-in in the first script is given for a unit of the third part: the file it is read from */
+    const inThird = (t) => t === 1 ? ',0' : '';
     /** The lazy classes the first script reaches, each to the name it is made under */
     const madeAs = new Map();
-    let now = null;
-    /** The piece being filled, a new one where the last is full (room: the tokens about to be added) */
-    const into = (room) => {
-        if (!now || now.tokens && now.tokens + room > most) {
-            now = { lines: [], tokens: 0 };
-            pieces.push(now);
+    /** The piece of tier t being filled, a new one where the last is full (room: the tokens about to be added) */
+    const into = (room, t) => {
+        if (!now[t] || now[t].tokens && now[t].tokens + room > most) {
+            now[t] = { lines: [], tokens: 0 };
+            pieces[t].push(now[t]);
         }
-        now.tokens += room;
-        return now.lines;
+        now[t].tokens += room;
+        return now[t].lines;
     };
     let turns = 0;
     const count = { functions: 0, movedFunctions: 0, classes: 0, lazy: 0, methods: 0, movedMethods: 0, standIns: 0, pieces: 0 };
+    const countMore = { functions: 0, lazy: 0, methods: 0, standIns: 0, pieces: 0 };
     for (const item of items) {
         if (item.kind === 'lines') {
             first.push(text(item.node.start, item.node.end));
@@ -749,62 +872,71 @@ export function split(built, modules, hot, file, piece, whole, ms) {
             if (!item.moved) {
                 first.push(text(item.node.start, item.node.end));
             } else {
+                const t = item.tier;
                 count.movedFunctions++;
+                if (t === 1) { countMore.functions++; }
                 // (one the first script calls: under a name of its own until the last piece gives it its name, its
                 // stand-in standing till then. One only the rest calls: under its name at once; nothing can call it
-                // before the rest's functions that do have theirs)
-                const real = called.has(item.name) ? own('$' + item.name + '$') : '$' + item.name;
-                into(tokens(item.node.start, item.node.end)).push('function ' + real + text(item.node.id.end, item.node.end));
-                if (called.has(item.name)) {
-                    gives.push('$' + item.name + '=' + real + ';');
-                    standIns.push('$' + item.name + '=$$f("$' + item.name + '")');
+                // before the rest's functions that do have theirs. The same for one of the rest the third part
+                // calls, its stand-in made by the third part: the rest is read after it)
+                const byMore = t === 2 && calledMore.has(item.name) && !called.has(item.name);
+                const real = called.has(item.name) || byMore ? own('$' + item.name + '$') : '$' + item.name;
+                into(tokens(item.node.start, item.node.end), t).push('function ' + real + text(item.node.id.end, item.node.end));
+                if (real !== '$' + item.name) {
+                    gives[t].push('$' + item.name + '=' + real + ';');
+                    (byMore ? moreStandIns : standIns).push('$' + item.name + '=$$f("$' + item.name + '"' + inThird(t) + ')');
                 }
             }
         } else {
             count.classes++;
             count.methods += item.methods.length;
             const out = item.methods.filter((m) => m.out);
-            /** A method declared at its piece's top; the name it has there */
-            const declared = (m) => {
+            /** A method declared at the top of a piece of tier t; the name it has there */
+            const declared = (m, t) => {
                 const real = own('$' + item.name + '$' + m.name);
-                into(tokens(m.fn.start, m.fn.end)).push('function ' + real + text(m.fn.start + 'function'.length, m.fn.end));
+                into(tokens(m.fn.start, m.fn.end), t).push('function ' + real + text(m.fn.start + 'function'.length, m.fn.end));
                 return real;
             };
             if (item.lazy) {
+                const t = item.tier;
                 count.lazy++;
                 count.movedMethods += item.methods.length;
+                if (t === 1) { countMore.lazy++; countMore.methods += item.methods.length; }
                 // (its stand-in from the line the class was made at, not before: until then its name holds nothing,
                 // as in the whole script)
                 const reached = called.has(item.name);
-                first.push((reached ? (count.standIns++, 'var $' + item.name + '=$$k("$' + item.name + '");') : '') + '$$at(' + turns + ');');
+                first.push((reached ? (count.standIns++, 'var $' + item.name + '=$$k("$' + item.name + '"' + inThird(t) + ');') : '') + '$$at(' + turns + ');');
                 // (its wrapper with each such method's function taken out, the method's name in its place: the
                 // prototype's names in the order they had)
-                const cuts = out.map((m) => [m.fn.start, m.fn.end, declared(m)]);
+                const cuts = out.map((m) => [m.fn.start, m.fn.end, declared(m, t)]);
                 const left = tokens(item.node.start, item.node.end) - out.reduce((n, m) => n + tokens(m.fn.start, m.fn.end), 0);
                 // One the first script reaches (it makes one, or asks whether something is one) is made under a
                 // name of its own, as a moved function the first script calls is declared under one: the lazy
                 // classes are made in steps before the last piece, and under its own name from its step on, the
                 // first script would meet the class itself past its stand-in while the rest's functions have no
                 // names yet and the classes of later turns are not made. Its name is given with the functions', in
-                // the last piece; or by its turn, where that comes after the rest was read. A class made of it (its
+                // the last piece; or by its turn, where that comes after its file was read. A class made of it (its
                 // child, lazy too: one the first script holds uses it as a value, and it would not be lazy) takes
                 // it by that name, its own holding the stand-in still
                 const real = reached ? own('$' + item.name + '$') : '$' + item.name;
                 if (reached) {
                     madeAs.set(item.name, real);
-                    gives.push('if(' + real + '){$' + item.name + '=' + real + '}');
+                    gives[t].push('if(' + real + '){$' + item.name + '=' + real + '}');
                 }
                 if (item.base && madeAs.has(item.base.name)) { cuts.push([item.base.start, item.base.end, madeAs.get(item.base.name)]); }
-                // (declared with its turn's function, in a piece of declarations: one only the rest uses has no
-                // name at the top yet, and the lazy classes are made before the last piece is read)
-                into(left * 3).push('var ' + real + ';$$t[' + turns + ']=(function(){' + real + '=(' + text(item.init.start, item.init.end, cuts) + ');'
-                    + (reached ? 'if($$had){$' + item.name + '=' + real + '}' : '') + '});');
+                // (declared with its turn's function, in a piece of declarations: one only its file uses has no
+                // name at the top yet, and the lazy classes are made before the last piece is read. Its file read:
+                // the rest, all of them ($$had); the third part, the first of them)
+                into(left * 3, t).push('var ' + real + ';$$t[' + turns + ']=(function(){' + real + '=(' + text(item.init.start, item.init.end, cuts) + ');'
+                    + (reached ? 'if(' + (t === 1 ? '$$in>0' : '$$had') + '){$' + item.name + '=' + real + '}' : '') + '});');
                 turns++;
             } else {
                 // (a kept method written out too, before its class in the first script: the TV skims it there until
                 // it is first called, and reads it in full inside the wrapper)
                 const moved = out.filter((m) => m.moved);
-                const cuts = moved.map((m, i) => [m.stmt.start, m.stmt.end, i ? '' : '$$m(' + item.inner + '.prototype,"' + moved.map((x) => x.name).join(',') + '","$' + item.name + '");']);
+                const names = (t) => moved.filter((m) => m.tier === t).map((m) => m.name);
+                const cuts = moved.map((m, i) => [m.stmt.start, m.stmt.end, i ? '' : '$$m(' + item.inner + '.prototype,"' + names(2).join(',') + '","$' + item.name + '"'
+                    + (names(1).length ? ',"' + names(1).join(',') + '"' : '') + ');']);
                 for (const m of out.filter((x) => !x.moved)) {
                     const real = own('$' + item.name + '$' + m.name);
                     first.push('function ' + real + text(m.fn.start + 'function'.length, m.fn.end));
@@ -813,27 +945,52 @@ export function split(built, modules, hot, file, piece, whole, ms) {
                 first.push(text(item.node.start, item.node.end, cuts) + (moved.length ? '\n$$at(' + turns + ');' : ''));
                 if (moved.length) {
                     count.movedMethods += moved.length;
+                    countMore.methods += names(1).length;
                     // (on an object of their own between the class's prototype and its parent's, made new here and put
                     // in the place of the one that held their stand-ins: the header's last part. Its tokens for the
                     // piece: the line written for each method, m.name=$C$m; (six tokens), read in full, which counts
-                    // three times)
-                    into(moved.length * 18).push('$$u.push(' + turns + ',(function(){var p=$' + item.name + '.prototype,m=$$new(p);'
-                        + moved.map((m) => 'm.' + m.name + '=' + declared(m) + ';').join('') + 'p.__proto__=m;}));');
+                    // three times. Where some are in the third part and some in the rest, each file's object takes
+                    // the others' from the one it replaces: the rest's stand-ins, the third part's methods)
+                    for (const t of [1, 2]) {
+                        const mine = moved.filter((m) => m.tier === t);
+                        const others = names(3 - t);
+                        if (mine.length) {
+                            into(moved.length * 18, t).push('$$u.push(' + turns + ',(function(){var p=$' + item.name + '.prototype,' + (others.length ? 'o=Object.getPrototypeOf(p),' : '') + 'm=$$new(p);'
+                                + mine.map((m) => 'm.' + m.name + '=' + declared(m, t) + ';').join('') + others.map((name) => 'm.' + name + '=o.' + name + ';').join('') + 'p.__proto__=m;}));');
+                        }
+                    }
                     turns++;
                 }
             }
         }
     }
     count.standIns += standIns.length;
-    count.pieces = pieces.length + 1;
-    const start = '\'use strict\';\n' + loader(file, ms) + (standIns.length ? 'var ' + standIns.join(',') + ';\n' : '') + first.join('\n') + '\n';
-    const texts = pieces.map((p) => p.lines.join('\n') + '\n').concat([gives.join('\n') + (gives.length ? '\n' : '')]);
-    const later = texts.map((t) => '\'use strict\';\n' + t + '$$ok++;\n').join(CUT + '\n');
+    count.pieces = pieces[2].length + 1;
+    countMore.standIns = moreStandIns.length;
+    countMore.pieces = pieces[1].length + 1;
+    const start = '\'use strict\';\n' + loader(third ? [third.file, file] : [file], ms) + (standIns.length ? 'var ' + standIns.join(',') + ';\n' : '') + first.join('\n') + '\n';
+    /** A file of tier t: its pieces, each a script of its own, and its names (before them, lines of its own) */
+    const later = (t, head) => {
+        const texts = pieces[t].map((p) => p.lines.join('\n') + '\n').concat([gives[t].join('\n') + (gives[t].length ? '\n' : '')]);
+        texts[0] = head + texts[0];
+        return texts.map((x) => '\'use strict\';\n' + x + '$$ok++;\n').join(CUT + '\n');
+    };
     /** The keys of what the first script holds */
     const held = [];
     for (const item of items) {
         if (item.kind === 'fn' && !item.moved || item.kind === 'class' && !item.lazy) { held.push(item.key); }
         for (const m of item.kind === 'class' ? item.methods : []) { if (!item.lazy && !m.moved) { held.push(m.key); } }
     }
-    return { start: start, rest: later, report: { count: count, turns: turns, why: why, whole: wholly, held: held, listed: listed, stale: stale } };
+    const report = { count: count, turns: turns, why: why, whole: wholly, held: held, listed: listed, stale: stale };
+    if (!third) {
+        return { start: start, rest: later(2, ''), report: report };
+    }
+    /** The keys of what the third part holds */
+    const heldMore = [];
+    for (const item of items) {
+        if (item.tier === 1) { keysOf(item).forEach((k) => heldMore.push(k)); }
+        for (const m of item.kind === 'class' && !item.lazy ? item.methods : []) { if (m.tier === 1) { heldMore.push(m.key); } }
+    }
+    report.more = { count: countMore, whole: whollyMore, held: heldMore, listed: listedMore, stale: staleMore };
+    return { start: start, rest: later(2, ''), more: later(1, moreStandIns.length ? 'var ' + moreStandIns.join(',') + ';\n' : ''), report: report };
 }

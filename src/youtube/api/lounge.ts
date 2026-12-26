@@ -18,6 +18,7 @@
 
 import { dropped, problem, quiet } from '../core/problems.js';
 import { load, save } from '../core/store.js';
+import { onLineBack } from '../player/networks.js';
 import { answer, jsonEnd, randomText, uuid, youtubePage } from './youtube.js';
 
 var PAIRING = '/api/lounge/pairing/';
@@ -43,6 +44,9 @@ var BRIEF_MS = 1000;
 /** A channel YouTube refuses this soon after it was bound is not bound again at once (it waits as any failure) */
 var REBIND_MS = 30000;
 var RETRY_MAX_MS = 5 * 60000;
+/** Failures in a row after which the channel is left alone until someone needs it or the line answers again (idle;
+ * about an hour: the wait doubles to RETRY_MAX_MS, then that apart): no retry without an end, as for a refusal */
+var GIVE_UP_FAILURES = 18;
 /** A screen YouTube refuses for its id or secret is made anew only if it was made longer ago than this: one YouTube
  * gave within the day and refuses, it refuses anew as well, and each new one is one more TV in the phones' lists, with
  * the phones linked by a code unlinked */
@@ -134,12 +138,13 @@ export class Lounge {
             var self = this;
             this.starting = this.reopen();
             this.starting.then(function () { self.started = true; });
-            // Back in front (e.g. the TV woke up): no wait for a retry
+            // Back in front (e.g. the TV woke up), or the line answering again after a loss: no wait for a retry
             document.addEventListener('visibilitychange', function () {
                 if (!document.hidden) {
                     self.wake();
                 }
             });
+            onLineBack(function () { self.wake(); });
         }
         return this.starting;
     }
@@ -179,6 +184,10 @@ export class Lounge {
 
     /** Queues a message to the phones (sent in one request with others queued in the same tick) */
     send(sc: string, fields?: { [name: string]: string }): void {
+        // (left alone, no phone hears the channel: nothing is kept for hours to flood it with once it is back)
+        if (this.idle) {
+            return;
+        }
         this.queue.push({ sc: sc, fields: fields || {} });
         var self = this;
         if (!this.flushTimer) {
@@ -273,6 +282,8 @@ export class Lounge {
         var gen = ++this.gen;
         var self = this;
         this.boundAt = Date.now();
+        // (bound again by whatever way: no longer left alone)
+        this.idle = false;
         this.close();
         this.sid = this.gsid = '';
         this.aid = -1;
@@ -440,7 +451,8 @@ export class Lounge {
     }
 
     /** After a failure: reopens the back channel after a wait, or binds a new channel after RETRIES failures (fresh: at
-     * once; the old back channel goes now, else its end would count as another failure) */
+     * once; the old back channel goes now, else its end would count as another failure); after GIVE_UP_FAILURES, left
+     * alone (idle) */
     private retry(fresh: boolean): void {
         var self = this;
         if (fresh) {
@@ -448,6 +460,17 @@ export class Lounge {
         }
         this.failures++;
         clearTimeout(this.retryTimer);
+        this.retryTimer = 0;
+        if (this.failures >= GIVE_UP_FAILURES) {
+            // (the channel let go: nothing sent to phones on it meanwhile, nor its watchdog or messages' timers left)
+            this.close();
+            this.sid = this.gsid = '';
+            if (!this.idle) {
+                this.idle = true;
+                problem('info', 'phone', 'The phone link failed ' + this.failures + ' times in a row (about an hour): left until the app is back in front, the line answers again, or a phone casts');
+            }
+            return;
+        }
         this.retryTimer = setTimeout(function () {
             self.retryTimer = 0;
             if (fresh || self.failures >= RETRIES || !self.sid) {

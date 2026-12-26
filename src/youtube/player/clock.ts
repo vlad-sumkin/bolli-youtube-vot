@@ -42,7 +42,8 @@ var LEAP_S = 0.5;
  * the context's time; a step back of its clock (the audio thread late) followed within this. A time that has not
  * changed for STOOD_S (two of the context's steps are 0.17 s) stands (sound.ts WAKE); when it goes on more than FELL_S
  * behind the readings kept (a time that stopped is behind by as long as it stood, at least STOOD_S less a step or two
- * of 43 ms; one a step late, the audio thread busy, catches up) they go */
+ * of 43 ms; one a step late, the audio thread busy, catches up) they go. So they do where it is as far behind after
+ * STOOD_S with no reading (the page busy, normal speed meanwhile): read as at first, it may still stand */
 var LEAD_SPAN_S = 2;
 var STOOD_S = 0.2;
 var FELL_S = 0.1;
@@ -93,6 +94,10 @@ export class MediaClock {
     private far = JUMP_S;
     private sorted: number[] = [];
     private apart: number[] = [];
+    /** What the element told as a seek landed, less the fine clock's (s; NaN: none since the reset, or aheadBy told), and
+     * the picture's offset by it (NaN: not known, or the fit is by now, or the clock moved) */
+    private told = NaN;
+    private guess = NaN;
 
     /** A reading: the element's media time at the fine clock's time now (s) */
     see(media: number, now: number): void {
@@ -131,6 +136,7 @@ export class MediaClock {
                     this.at = [this.heldAt, at];
                     this.value = [this.heldValue, value];
                     this.heldAt = 0;
+                    this.told = this.guess = NaN;
                     this.refit();
                 } else {
                     this.heldAt = at;
@@ -142,6 +148,9 @@ export class MediaClock {
         this.heldAt = 0;
         this.at.push(at);
         this.value.push(value);
+        if (this.at.length >= KNOWN_POINTS) {
+            this.guess = NaN;
+        }
         this.refit();
     }
 
@@ -189,7 +198,28 @@ export class MediaClock {
         this.last = NaN;
         this.firstAt = NaN;
         this.heldAt = 0;
+        this.told = this.guess = NaN;
         this.refit();
+    }
+
+    /** A seek has landed and the video plays, the element's time media at the fine clock's now (s). ahead: how far before
+     * the picture it runs then, by aheadBy at an earlier one (undefined: not known, no offset before the fit's). On the
+     * 2017 TV (2026-12-24) the same at every start, jump and speed picked, by either kind of streams: 241-264 ms at
+     * 1.25x, 263-287 at 1.5x, 309-321 at 2x (36 of them); not after a pause (-138 to -19) */
+    landed(media: number, now: number, ahead?: number): void {
+        this.told = media - now;
+        this.guess = ahead === undefined ? NaN : this.told - ahead;
+    }
+
+    /** How far ahead of the picture the element ran as the last seek landed, by the fit once it has KNOWN_POINTS (s; NaN:
+     * not yet, or told already) */
+    aheadBy(): number {
+        if (this.at.length < KNOWN_POINTS) {
+            return NaN;
+        }
+        var by = this.told - this.centre;
+        this.told = NaN;
+        return by;
     }
 
     /** Change points the fit has now */
@@ -197,37 +227,47 @@ export class MediaClock {
         return this.at.length;
     }
 
-    /** The media time less the fine clock's (s), by the fit; NaN: fewer than MIN_POINTS yet */
+    /** The media time less the fine clock's (s), by the fit; NaN: fewer than MIN_POINTS yet. After a landing whose ahead is
+     * known by that, nearer than a fit of a few points, until there are KNOWN_POINTS */
     offset(): number {
-        return this.at.length >= MIN_POINTS ? this.centre : NaN;
+        return this.guess === this.guess || this.at.length < MIN_POINTS ? this.guess : this.centre;
     }
 }
 
 /** The AudioContext's time against the page's fine clock: the context's time as the page reads it stands between the
  * audio thread's steps (42.7 or 85.3 ms on the TV), so it is the most it has been ahead of the fine clock in the last
- * LEAD_SPAN_S, read just after a step; since its time last went on behind them, if it did (STOOD_S, FELL_S) */
+ * LEAD_SPAN_S, read just after a step; since its time last went on behind them, if it did (STOOD_S, FELL_S), and
+ * from the first reading that finds it moving (one alone cannot tell a time that stands) */
 export class ContextTime {
     private at: number[] = [];
     private ahead: number[] = [];
     private most = NaN;
-    /** The last time read, the fine clock's time it was first read at, and whether it stands */
+    /** The last time read, and the fine clock's times it was first read at (-Infinity: not seen moving yet) and last
+     * (NaN: no reading) */
     private time = NaN;
-    private since = 0;
-    private stands = false;
+    private since = -Infinity;
+    private readAt = NaN;
 
     /** A reading of the context's time, then the fine clock's (in that order: a wait between them reads the context
      * behind, never ahead) */
     see(context: number, fine: number): void {
-        if (context !== this.time) {
-            if (this.stands && context - fine < this.most - FELL_S) {
-                this.at.length = 0;
-                this.ahead.length = 0;
+        var unread = fine - this.readAt;
+        var behind = context - fine < this.most - FELL_S;
+        if (unread !== unread || behind && unread > STOOD_S) {
+            this.at.length = this.ahead.length = 0;
+            this.most = NaN;
+            this.time = context;
+            this.since = -Infinity;
+        } else if (context !== this.time) {
+            if (behind && this.stood()) {
+                this.at.length = this.ahead.length = 0;
             }
             this.time = context;
             this.since = fine;
-            this.stands = false;
-        } else if (fine - this.since > STOOD_S) {
-            this.stands = true;
+        }
+        this.readAt = fine;
+        if (!this.at.length && this.stood()) {
+            return;
         }
         this.at.push(fine);
         this.ahead.push(context - fine);
@@ -244,19 +284,19 @@ export class ContextTime {
         this.most = most;
     }
 
-    /** The context's time less the fine clock's (s; NaN: no reading yet) */
+    /** The context's time less the fine clock's (s; NaN: it stands) */
     lead(): number {
-        return this.most;
+        return this.stood() ? NaN : this.most;
     }
 
-    /** Whether its time stands (unchanged for STOOD_S as last read) */
+    /** Whether its time stands (unchanged for STOOD_S as last read, or not seen moving yet) */
     stood(): boolean {
-        return this.stands;
+        return this.readAt - this.since > STOOD_S;
     }
 }
 
 /** A video's time at normal speed, read evenly: for what is shown at a time of its own and not at the element's next
- * time update (subtitles sentence by sentence, own-player.ts armSubtitle). On the TV the element's time steps every
+ * time update (subtitles, own-player.ts armSubtitle). On the TV the element's time steps every
  * ~0.2 s and lies up to ~0.3 s behind (2026-12-15: a sentence set by it showed 0.2-0.23 s after its first word, at the
  * median); a MediaClock read while on gives the time between the steps. While the video is paced the sound's clock
  * does (sound.ts shownTime), and this one is off */

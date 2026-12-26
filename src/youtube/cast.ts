@@ -123,8 +123,7 @@ export class Cast {
 
     /** The app was launched or relaunched with params: a cast's pairing code joins the phone */
     launched(params: { contentTarget?: unknown; target?: unknown; contentId?: unknown } | null): void {
-        var target = String(params && (params.contentTarget || params.target) || '');
-        var q = query(target.slice(target.indexOf('?') + 1));
+        var q = askedIn(params);
         // Accept only a local DIAL address: the lounge token is posted there
         if (q.additionalDataUrl && /^http:\/\/(localhost|127\.0\.0\.1)[:\/]/.test(q.additionalDataUrl)) {
             this.dialUrl = q.additionalDataUrl.replace(/\?$/, '');
@@ -650,6 +649,32 @@ export function launchParams(given: unknown): { contentTarget?: unknown; target?
     } catch (e) {
         return null;
     }
+}
+
+/** A launch's target: an address ("https://www.youtube.com/tv?v=..."), or its fields by themselves */
+function targetOf(params: { contentTarget?: unknown; target?: unknown; contentId?: unknown } | null): string {
+    return String(params && (params.contentTarget || params.target || params.contentId) || '');
+}
+
+/** The fields of a launch's target */
+function askedIn(params: { contentTarget?: unknown; target?: unknown; contentId?: unknown } | null): { [name: string]: string } {
+    var target = targetOf(params);
+    return query(target.slice(target.indexOf('?') + 1).replace(/#.*$/, ''));
+}
+
+/** The video another app opened this one for, as a link of the TV's home screen (main.ts homeLink): given as LG's own
+ * YouTube app takes it (v, and where to start: t, seconds or 1h2m3s), or by an address of a video as Android's apps send
+ * it (youtu.be/<id>, vnd.youtube:<id>, /shorts/<id>...). null: none; a phone's launch, which names its video by its
+ * pairing */
+export function launchedLink(params: { contentTarget?: unknown; target?: unknown; contentId?: unknown } | null): string[] | null {
+    var q = askedIn(params);
+    // (/embed/videoseries is a list's, /embed/live_stream a channel's: words as long as an id)
+    var id = q.v || (/(?:^vnd\.youtube(?:\.launch)?:(?:\/\/)?|\/\/youtu\.be\/|\/(?:shorts|live|embed|v)\/)(?!videoseries|live_stream)([\w-]+)(?![\w.-])/.exec(targetOf(params)) || [])[1] || '';
+    if (q.pairingCode || !/^[\w-]{11}$/.test(id)) {
+        return null;
+    }
+    var t = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/.exec(q.t || q.start || '') || [];
+    return ['watch', id, String((+t[1] || 0) * 3600 + (+t[2] || 0) * 60 + (+t[3] || 0))];
 }
 
 /** A subtitle track as a phone names it (setSubtitlesTrack's fields: its language, vss_id, format, names…), without
