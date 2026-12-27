@@ -258,6 +258,8 @@ var ROWS_MS = 1200;
 var releaseTimer = 0;
 /** Pictures released while a player covers the app (restored when it closes) */
 var released: HTMLImageElement[] = [];
+/** Home refreshes sooner so recommendations stay fresh when returning to a resident app */
+var HOME_REFRESH_MS = 5 * 60 * 1000;
 /** Subscriptions refresh sooner than other screens (an hour), for new uploads */
 var SUBSCRIPTIONS_REFRESH_MS = 20 * 60 * 1000;
 /** The account each feed was fetched for (refetched when it changes) */
@@ -612,6 +614,7 @@ function section(id: string): Screen {
                 // As YouTube: a search bar (OK goes to Search), and its tiles as Settings › Theme › Tile size gives Home
                 onSearch: openSearch,
                 onNudge: pressNudge,
+                refreshMs: HOME_REFRESH_MS,
                 tiles: 'home',
                 filter: 'home'
             }) :
@@ -3567,6 +3570,12 @@ document.addEventListener('webOSRelaunch', function (e) {
     var asked = parseRelaunchParams((e as CustomEvent).detail);
     cast.launched(launchParams(asked));
     if (!asked) {
+        if (!document.hidden && !own.busy && !tv.busy) {
+            var front = screen();
+            if (front && front.renewInFront) {
+                front.renewInFront();
+            }
+        }
         return;
     }
     // (as this launch has it alone: with none of its own, launchParams gives the ones before)

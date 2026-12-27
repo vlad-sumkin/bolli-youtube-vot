@@ -505,6 +505,8 @@ export class FeedView implements View {
     /** A fetch is in flight; when the rows arrived (0: never, or cached ones) */
     private loading = false;
     private fetchedAt = 0;
+    private renewRetries = 0;
+    private renewTimer = 0;
 
     /** load: fetches the rows, or null when there is no account; open: called on OK on a tile (a Short's: with the Shorts
      * of its row or grid) */
@@ -681,6 +683,9 @@ export class FeedView implements View {
      * unless a key came first (then once out of view, as ever). So nothing needs to be asked for while the app is
      * out of sight for the rows to be new when it is opened */
     renewInFront(): void {
+        this.renewRetries = 0;
+        clearTimeout(this.renewTimer);
+        this.renewTimer = 0;
         this.atOnce = true;
         this.renewIfOld();
     }
@@ -704,6 +709,8 @@ export class FeedView implements View {
     }
 
     hide(): void {
+        clearTimeout(this.renewTimer);
+        this.renewTimer = 0;
         this.shown = false;
         this.kept = false;
         if (this.opts.onBar) {
@@ -774,6 +781,8 @@ export class FeedView implements View {
         this.dead = true;
         this.added = null;
         clearTimeout(this.restTimer);
+        clearTimeout(this.renewTimer);
+        this.renewTimer = 0;
         this.paging.stop();
         this.tiles.stop();
     }
@@ -1470,6 +1479,9 @@ export class FeedView implements View {
         if (this.loading) {
             return false;
         }
+        this.renewRetries = 0;
+        clearTimeout(this.renewTimer);
+        this.renewTimer = 0;
         // (nothing shown, or it failed: fetched as OK's retry does, its loading sign and its failure shown)
         if (this.failed || !this.hasRows) {
             this.fetch();
@@ -1501,6 +1513,8 @@ export class FeedView implements View {
     /** Fetches the rows. behind: the rows shown stay until fresh ones replace them (as cached rows do); rest: fetch
      * only after showing for REST_MS (cached rows are drawn at once) */
     private fetch(behind?: boolean, rest?: boolean, quiet?: boolean): void {
+        clearTimeout(this.renewTimer);
+        this.renewTimer = 0;
         var gen = ++this.gen;
         var self = this;
         this.asked = true;
@@ -1510,6 +1524,7 @@ export class FeedView implements View {
         // Rows already shown (e.g. cached ones from a skipped fetch) stay until out of view, like old ones
         this.stale = !!behind || this.hasRows;
         if (!behind) {
+            this.renewRetries = 0;
             this.paging.stop();
             if (!quiet) {
                 setText(this.status, '');
@@ -1517,8 +1532,14 @@ export class FeedView implements View {
             // Cached rows at once while these load (without a cache: the loader, if enabled; none over rows already
             // drawn, as a screen made for the preview behind Settings has: fresh rows wait while those are in view, and
             // the loader would stay over them)
-            if (!quiet && !this.hasRows && !this.drawKept() && this.loader && logo()) {
-                this.loader.show(logo(), LOADING_FILL, logoRound());
+            if (!quiet && !this.hasRows) {
+                if (this.drawKept()) {
+                    // Fresh rows from the initial fetch replace the cached ones immediately on arrival
+                    // unless the viewer has already started navigating (onKey clears atOnce).
+                    this.atOnce = true;
+                } else if (this.loader && logo()) {
+                    this.loader.show(logo(), LOADING_FILL, logoRound());
+                }
             }
         }
         clearTimeout(this.restTimer);
@@ -1646,6 +1667,9 @@ export class FeedView implements View {
                 return;
             }
             self.loading = false;
+            self.renewRetries = 0;
+            clearTimeout(self.renewTimer);
+            self.renewTimer = 0;
             // Refreshed while hidden and unchanged (as drawn through the filters, as the shown ones are): nothing to draw
             var drawn = rows && self.stale && document.hidden && !self.grid ? filterShelves(self.opts.filter, rows.shelves) : null;
             if (drawn && drawn.length === self.paging.shelves.length && sameStart(drawn, self.paging.shelves)) {
@@ -1710,6 +1734,17 @@ export class FeedView implements View {
                 // The rows shown stay (still playable) and are refetched when the screen shows next, like old ones
                 self.stale = false;
                 self.fetchedAt = 1;
+                if (self.shown && !document.hidden && !self.dead && self.renewRetries < 3) {
+                    var attempt = self.renewRetries++;
+                    var delay = attempt === 0 ? 2000 : attempt === 1 ? 4500 : 8000;
+                    clearTimeout(self.renewTimer);
+                    self.renewTimer = setTimeout(function () {
+                        self.renewTimer = 0;
+                        if (!self.dead && self.shown && !document.hidden && !self.loading && self.fetchedAt === 1) {
+                            self.fetch(true);
+                        }
+                    }, delay) as unknown as number;
+                }
             } else if (!self.hasRows) {
                 self.fail();
             }

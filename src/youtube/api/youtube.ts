@@ -415,9 +415,10 @@ export function innertubeAs(identity: Identity, endpoint: string, body: { [key: 
     }).then(JSON.parse);
 }
 
-/** An InnerTube request signed in as signedIn gives; renewed: asked again already after a refused token */
+/** An InnerTube request signed in as signedIn gives; renewed: asked again already after a refused token; retried:
+ * asked once more already after a transient network error on a read-only lookup */
 function ask(endpoint: string, body: { [key: string]: unknown }, signedIn: () => Promise<{ token: string; channel: string } | null>,
-    renewed?: boolean, via?: Via): Promise<string> {
+    renewed?: boolean, via?: Via, retried?: boolean): Promise<string> {
     var asked = tvClient();
     var kept = clientKept;
     return asked.then(function (t) {
@@ -468,6 +469,16 @@ function ask(endpoint: string, body: { [key: string]: unknown }, signedIn: () =>
                     }, function () {
                         // (no sign-in: the refusal is the reason)
                         throw failedFor(endpoint, true, e);
+                    });
+                }
+                // Read-only InnerTube lookups retry once after a short pause on a transient network/socket drop
+                // (common right after TV wake or on stale keep-alive connections).
+                if (!retried && !(e && (e as { status?: unknown }).status) &&
+                    (endpoint === 'browse' || endpoint === 'search' || endpoint === 'guide')) {
+                    return new Promise<string>(function (resolve) {
+                        setTimeout(function () {
+                            resolve(ask(endpoint, body, signedIn, renewed, via, true));
+                        }, 800);
                     });
                 }
                 throw failedFor(endpoint, !!sign, e);
